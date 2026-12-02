@@ -4,6 +4,16 @@ import { VolumeAnalysis, SupportResistance, Candle, TimeFrame } from '../types/t
 import { PublicCryptoService } from './publicCryptoService';
 import { logger } from '../utils/logger';
 
+/** F9-2: below this many candles, support/resistance is not meaningful. */
+export const MIN_SR_CANDLES = 30;
+
+/** F9-2: throws a descriptive error when there is too little data for S/R detection. */
+export function assertEnoughCandles(count: number, minimum: number = MIN_SR_CANDLES): void {
+    if (count < minimum) {
+        throw new Error(`Insufficient data: only ${count} candles available, minimum ${minimum} required`);
+    }
+}
+
 export class AdvancedAnalyzer {
     private binance: any;
     private publicService: PublicCryptoService;
@@ -138,6 +148,7 @@ export class AdvancedAnalyzer {
             }
 
             logger.info(`[AdvancedAnalyzer] Retrieved ${candles.length} candles for ${symbol}`);
+            assertEnoughCandles(candles.length);
 
             const prices = candles
                 .map((candle: any) => ({

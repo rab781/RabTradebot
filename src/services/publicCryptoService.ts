@@ -5,6 +5,29 @@ import { logger } from '../utils/logger';
 import { resolveBinanceEndpoints } from './binanceEndpoints';
 import { TtlCache, candleTtlMs, CacheStats } from './marketDataCache';
 
+/** F9-3: default candle counts per interval, used when the caller does not ask for a number. */
+export const ADAPTIVE_CANDLE_LIMITS: Record<string, number> = {
+    '1m': 500,
+    '5m': 288,
+    '15m': 192,
+    '1h': 168,
+    '4h': 100,
+    '1d': 365,
+};
+
+/** Binance refuses requests above this many klines. */
+export const BINANCE_MAX_KLINES = 1000;
+
+/**
+ * An explicit limit from the caller is kept (callers depend on it); the table is
+ * the default when none is given. Unknown intervals fall back to 100. Results are
+ * capped at Binance's maximum.
+ */
+export function resolveCandleLimit(interval: string, requested?: number): number {
+    const base = requested ?? ADAPTIVE_CANDLE_LIMITS[interval] ?? 100;
+    return Math.max(1, Math.min(Math.floor(base), BINANCE_MAX_KLINES));
+}
+
 export class PublicCryptoService {
     private readonly BASE_URL: string;
     /** F9-12: candles are cached per symbol/interval/limit with a per-interval TTL. */
@@ -72,7 +95,8 @@ export class PublicCryptoService {
         return this.candleCache.stats();
     }
 
-    async getCandlestickData(symbol: string, interval: string = '1h', limit: number = 100): Promise<any[]> {
+    async getCandlestickData(symbol: string, interval: string = '1h', requestedLimit?: number): Promise<any[]> {
+        const limit = resolveCandleLimit(interval, requestedLimit);
         const cacheKey = `${symbol}|${interval}|${limit}`;
         const cached = this.candleCache.get(cacheKey);
         if (cached) {

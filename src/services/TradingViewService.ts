@@ -5,6 +5,29 @@ import * as https from 'https';
 import { DataFrame } from '../types/dataframe';
 import { logger } from '../utils/logger';
 
+/**
+ * F9-4: Yahoo's `range` must cover enough bars for the interval. The old fixed
+ * `range=1d` returned a single daily candle for the 1d timeframe, which is why
+ * 1d analysis found 0 patterns.
+ */
+export function yahooRangeForInterval(interval: string): string {
+    const ranges: Record<string, string> = {
+        '1m': '7d',
+        '5m': '60d',
+        '15m': '60d',
+        '30m': '60d',
+        '1h': '60d',
+        '1d': '1y',
+    };
+    return ranges[interval] ?? '1mo';
+}
+
+/**
+ * F9-4 guard: a provider that returns fewer candles than this is treated as a
+ * failure so the next provider gets a chance (a 1-candle answer is not data).
+ */
+export const MIN_PROVIDER_CANDLES = 30;
+
 export interface TradingViewConfig {
     theme: 'light' | 'dark';
     interval: string;
@@ -111,6 +134,10 @@ export class TradingViewService {
             const startedAt = Date.now();
             try {
                 const frame = await provider.fetch();
+                const candleCount = frame?.close?.length ?? 0;
+                if (candleCount < MIN_PROVIDER_CANDLES) {
+                    throw new Error(`only ${candleCount} candles returned, minimum ${MIN_PROVIDER_CANDLES}`);
+                }
                 this.providerBreaker.recordSuccess(provider.name);
                 return frame;
             } catch (error: any) {
@@ -207,7 +234,7 @@ export class TradingViewService {
         const response = await this.getWithTlsFallback(`https://query1.finance.yahoo.com/v8/finance/chart/${yahooSymbol}`, {
             params: {
                 interval: this.convertInterval(interval),
-                range: '1d'
+                range: yahooRangeForInterval(interval)
             }
         });
 

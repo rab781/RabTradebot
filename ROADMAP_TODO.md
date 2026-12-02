@@ -225,7 +225,7 @@
 ### 1.5 Testing Fase 1
 
 - [x] **[F1-32]** Buat `scripts/test-order-service.ts` — test semua fungsi order dengan Testnet Binance
-- [ ] **[F1-33]** Daftarkan akun di Binance Testnet: `https://testnet.binance.vision`
+- [x] **[F1-33]** Daftarkan akun di Binance Testnet: `https://testnet.binance.vision` — _Selesai: key Testnet sudah dipakai bot._
   - Catatan: langkah manual di luar codebase
 - [x] **[F1-34]** Tambah `BINANCE_TESTNET=true` dan `BINANCE_TESTNET_URL` ke `.env.example` (dan gunakan di `.env` runtime)
 - [x] **[F1-35]** Test full flow: signal → entry order → risk monitor → exit order
@@ -457,51 +457,51 @@
 
 ### 5.1 Walk-Forward Optimization (WFO)
 
-- [ ] **[F5-1]** Tambah method `walkForwardOptimize(data, inSampleRatio, numWindows)` di `StrategyOptimizer`
+- [x] **[F5-1]** Tambah method `walkForwardOptimize(numWindows, inSampleRatio)` di `StrategyOptimizer` — _Selesai: data diambil dari constructor, urutan parameter berbeda dari rencana._
   - `inSampleRatio`: misal 0.7 → 70% data untuk optimasi, 30% untuk validasi
   - `numWindows`: jumlah window WFO (misal: 5)
   - Setiap window: optimasi → validasi → catat degradasi performa
 
-- [ ] **[F5-2]** Pilih parameter yang "paling stabil" antar window, bukan yang terbaik di satu window
+- [ ] **[F5-2]** Pilih parameter yang "paling stabil" antar window, bukan yang terbaik di satu window — _Sebagian: rasio OOS/IS sudah ada, tetapi yang dipilih hanya window dengan rasio tertinggi, belum parameter yang stabil lintas window._
   - Metrik stabilitas: `outOfSampleScore / inSampleScore` (mendekati 1.0 = tidak overfit)
 
-- [ ] **[F5-3]** Simpan hasil WFO per window ke `BacktestResult` dengan tag `wfo_window_N`
+- [ ] **[F5-3]** Simpan hasil WFO per window ke `BacktestResult` dengan tag `wfo_window_N` — _Belum: tag tidak ditulis._
 
-- [ ] **[F5-4]** Tampilkan summary WFO di command `/optimize`:
+- [ ] **[F5-4]** Tampilkan summary WFO di command `/optimize`: — _Belum: `/optimize` di `enhancedBot.ts` hanya menjalankan grid search._
   - Parameter terbaik per window
   - Stabilitas keseluruhan
   - Rekomendasi parameter final
 
 ### 5.2 Bayesian Optimization
 
-- [ ] **[F5-5]** Install library: `npm install ml-bayesian-optimization` atau implementasi TPE sederhana
+- [x] **[F5-5]** Install library: `npm install ml-bayesian-optimization` atau implementasi TPE sederhana — _Selesai: TPE sendiri di `bayesianOptimizer.ts`._
 
-- [ ] **[F5-6]** Buat `BayesianOptimizer` class di `src/services/bayesianOptimizer.ts`
+- [ ] **[F5-6]** Buat `BayesianOptimizer` class di `src/services/bayesianOptimizer.ts` — _Sebagian: class ada, tetapi belum menjadi metode default._
   - Gantikan grid search sebagai metode default
   - Grid search tetap tersedia sebagai fallback / untuk parameter space kecil
 
-- [ ] **[F5-7]** Implementasi **Tree Parzen Estimator (TPE)**:
+- [x] **[F5-7]** Implementasi **Tree Parzen Estimator (TPE)**:
   - Bagi riwayat evaluasi menjadi "good" (top 25%) dan "bad" (bottom 75%)
   - Modelkan distribusi parameter untuk kedua grup dengan kernel density estimation
   - Pilih parameter berikutnya yang memaksimalkan rasio `p(good) / p(bad)`
 
-- [ ] **[F5-8]** Bandingkan efisiensi Bayesian vs Grid search di command `/optimize`:
+- [ ] **[F5-8]** Bandingkan efisiensi Bayesian vs Grid search di command `/optimize`: — _Sebagian: fungsi laporan ada di `bayesianOptimizer.ts`, belum dipanggil dari `/optimize`._
   - Jumlah evaluasi yang diperlukan untuk mencapai skor yang sama
 
 ### 5.3 Monte Carlo Robustness Test
 
-- [ ] **[F5-9]** Buat `monteCarloTest(trades, numSimulations)` di `StrategyOptimizer`
+- [x] **[F5-9]** Buat `monteCarloTest(trades, numSimulations)` di `StrategyOptimizer`
   - Shuffle urutan trade N kali (default: 1000 simulasi)
   - Hitung profit, max drawdown, Sharpe untuk setiap simulasi
   - Hasilkan distribusi: P5, P25, median, P75, P95
 
-- [ ] **[F5-10]** Tampilkan hasil Monte Carlo di output `/optimize`:
+- [ ] **[F5-10]** Tampilkan hasil Monte Carlo di output `/optimize`: — _Belum: teks ringkasan ada, tetapi belum muncul di `/optimize`._
   - "Dalam 95% skenario, max drawdown < X%"
   - "Dalam 5% skenario terburuk, profit = Y%"
 
 ### 5.4 Multi-Objective Optimization
 
-- [ ] **[F5-11]** Tambah mode optimasi "Pareto Frontier" — tampilkan trade-off antara:
+- [ ] **[F5-11]** Tambah mode optimasi "Pareto Frontier" — tampilkan trade-off antara: — _Sebagian: `computeParetoFrontier` ada, tetapi dominasi belum memakai profit factor dan user belum bisa memilih titik._
   - Return vs Drawdown
   - Win Rate vs Profit Factor
   - Biarkan user pilih titik di Pareto frontier sesuai preferensi risiko
@@ -958,7 +958,10 @@
 > - ✅ Selesai: F9-9 (batas waktu AI 30 detik, status DONE/TIMEOUT/ERROR), F9-11 (`aiStatus` dan `sentimentSource` di hasil; fallback keyword tetap mengisi sentimen).
 > - 🟡 Sebagian: F9-1 (peringatan saat candle kurang dari 80% limit; akar masalah 56/100 belum diinvestigasi), F9-5 (log per provider dan satu percobaan per provider; batas timeout 5 detik belum ada), F9-7 (circuit breaker di `TradingViewService` dan `getProviderCircuitStatus()`; belum tampil di `/healthcheck`), F9-10 (log timing AI; belum disimpan ke DB), F9-12 dan F9-13 (cache TTL hanya untuk candlestick; ticker dan recent trades belum; hit rate belum tampil di `/healthcheck`).
 > - 🧭 Keputusan data (2026-12-02): data publik (candle, ticker, depth, stream) selalu dari mainnet, sedangkan order dan akun privat tetap di testnet. Alasannya: candle testnet hanya 5 dari 100 untuk BTCUSDT 1h. `api.binance.com` memberi 403 ke IP server ini, jadi data publik memakai `data-api.binance.vision`.
-> - ⏳ Belum: F9-2, F9-3, F9-4, F9-6, F9-8, F9-14, F9-15, F9-16 sampai F9-18.
+> - ✅ Selesai (2026-12-02): F9-3 (limit default per timeframe; limit dari caller tetap dihormati), F9-4 (akar masalah: Yahoo `range=1d` hanya mengembalikan 1 candle; sekarang `range=1y`, dan provider dengan kurang dari 30 candle dilewati).
+> - 🟡 Sebagian (2026-12-02): F9-2 (`assertEnoughCandles` 30 candle di `findSupportResistance`; watermark "Insufficient Data" di chart belum ada).
+> - ⏳ Belum: F9-6, F9-8, F9-14, F9-15, F9-16 sampai F9-18.
+> - Test baru: `tests/fase9-timeframe-quality.test.ts` (F9-2, F9-3, F9-4). Chart 1d live belum dicek ulang.
 > - Test: `tests/fase9-hardening.test.ts` (13 test).
 
 ### 🔍 Temuan dari Output Bot (Root Cause Analysis)
@@ -992,18 +995,18 @@ Alpha Vantage failed, trying Binance...                              ← provide
   - Fix: validasi bahwa `params.limit` terbaca di Axios request (log actual URL yang dikirim)
   - Tambah assertion: jika `response.data.length < limit * 0.8` → log warning dengan detail
 
-- [ ] **[F9-2]** Implementasi minimum candle threshold per timeframe
+- [ ] **[F9-2]** Implementasi minimum candle threshold per timeframe — _Sebagian: threshold 30 dan pesan error ada; watermark chart belum._
   - File: `src/services/advancedAnalyzer.ts` → method `findSupportResistance()`
   - Jika candles < 30 → throw error deskriptif: `"Insufficient data: only X candles available, minimum 30 required"`
   - Caller (chart generator) warna abu-abu chart dengan watermark `"Insufficient Data"` alih-alih chart kosong
 
-- [ ] **[F9-3]** Implementasi adaptive candle limit per timeframe di `getCandlestickData()`
+- [x] **[F9-3]** Implementasi adaptive candle limit per timeframe di `getCandlestickData()`
   - File: `src/services/publicCryptoService.ts`
   - Tabel limit optimal: `1m`→500, `5m`→288, `15m`→192, `1h`→168, `4h`→100, `1d`→365
   - Jika interval tidak dikenali → gunakan limit yang diminta (default behavior)
   - Tambah validasi di method agar tidak exceed max Binance API limit (1000)
 
-- [ ] **[F9-4]** Fix timeframe `1d` yang menghasilkan 0 deteksi pattern
+- [x] **[F9-4]** Fix timeframe `1d` yang menghasilkan 0 deteksi pattern
   - File: `src/services/imageChartService.ts`
   - Root Cause: kemungkinan data 1d di-fetch dengan jumlah candle yang sama dengan `4h` (100 candle 1d = 100 hari, tapi pattern detection butuh minimal 60 candle)
   - Fix: tingkatkan default limit untuk fetch `1d` ke 200 candle
