@@ -12,6 +12,14 @@ import { BacktestEngine } from './services/backtestEngine';
 import { PaperTradingEngine, PaperTradingConfig } from './services/paperTradingEngine';
 import { DataManager, HistoricalDataConfig } from './services/dataManager';
 import { StrategyOptimizer, OptimizationConfig } from './services/strategyOptimizer';
+import { BayesianOptimizer } from './services/bayesianOptimizer';
+import {
+  formatWfoSection,
+  formatMonteCarloSection,
+  formatParetoSection,
+  formatEfficiencySection,
+  tradesForMonteCarlo,
+} from './services/optimizationReport';
 import { SampleStrategy } from './strategies/SampleStrategy';
 import { OpenClawStrategy } from './strategies/OpenClawStrategy';
 import { IStrategy } from './types/strategy';
@@ -2036,7 +2044,48 @@ ${Object.entries(analysis.parameterImportance)
 Tested ${results.length} parameter combinations.
         `;
 
-    ctx.reply(message);
+    await ctx.reply(message);
+
+    // Fase 5: the extra analyses reuse the same data and config. Each one is
+    // isolated so a failure in one still leaves the others in the reply.
+    const sections: string[] = [];
+
+    // F5-4: walk-forward with 3 windows (stable params and per-window stability).
+    try {
+      const wfo = await optimizer.walkForwardOptimize(3, 0.7);
+      sections.push(formatWfoSection(wfo));
+    } catch (err) {
+      sections.push(`🔁 WALK-FORWARD skipped: ${(err as Error).message}`);
+    }
+
+    // F5-10: Monte Carlo over the best result's trades.
+    const bestTrades = tradesForMonteCarlo(bestResult.backtestResult.trades);
+    const monteCarlo = optimizer.monteCarloTest(bestTrades, 1000);
+    sections.push(formatMonteCarloSection(monteCarlo, bestTrades.length));
+
+    // F5-11: Pareto frontier over the grid results.
+    sections.push(formatParetoSection(optimizer.computeParetoFrontier(results)));
+
+    // F5-8: Bayesian (TPE) run with the same budget, compared with grid.
+    try {
+      const bayesResults = await new BayesianOptimizer(
+        strategy,
+        historicalData,
+        optimizationConfig,
+        optimizationSpace
+      ).optimize();
+      if (bayesResults.length > 0) {
+        const gridBest = Math.max(...results.map((r) => r.score));
+        const bayesBest = Math.max(...bayesResults.map((r) => r.score));
+        sections.push(formatEfficiencySection(gridBest, results.length, bayesBest, bayesResults.length));
+      }
+    } catch (err) {
+      sections.push(`⚙️ BAYESIAN skipped: ${(err as Error).message}`);
+    }
+
+    for (const section of sections) {
+      await ctx.reply(section);
+    }
   } catch (error) {
     logger.error({ err: error }, 'Optimization error:');
     ctx.reply(`❌ Error during optimization: ${(error as Error).message}`);

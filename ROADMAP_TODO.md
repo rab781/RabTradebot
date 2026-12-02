@@ -465,9 +465,9 @@
 - [ ] **[F5-2]** Pilih parameter yang "paling stabil" antar window, bukan yang terbaik di satu window — _Sebagian: rasio OOS/IS sudah ada, tetapi yang dipilih hanya window dengan rasio tertinggi, belum parameter yang stabil lintas window._
   - Metrik stabilitas: `outOfSampleScore / inSampleScore` (mendekati 1.0 = tidak overfit)
 
-- [ ] **[F5-3]** Simpan hasil WFO per window ke `BacktestResult` dengan tag `wfo_window_N` — _Belum: tag tidak ditulis._
+- [x] **[F5-3]** Simpan hasil WFO per window ke `BacktestResult` dengan tag `wfo_window_N` — _Selesai: field `tags` di `BacktestResult`, diisi oleh `walkForwardOptimize`._
 
-- [ ] **[F5-4]** Tampilkan summary WFO di command `/optimize`: — _Belum: `/optimize` di `enhancedBot.ts` hanya menjalankan grid search._
+- [x] **[F5-4]** Tampilkan summary WFO di command `/optimize`: — _Selesai: 3 window, rasio stabilitas, dan parameter stabil dikirim sebagai pesan kedua._
   - Parameter terbaik per window
   - Stabilitas keseluruhan
   - Rekomendasi parameter final
@@ -476,7 +476,7 @@
 
 - [x] **[F5-5]** Install library: `npm install ml-bayesian-optimization` atau implementasi TPE sederhana — _Selesai: TPE sendiri di `bayesianOptimizer.ts`._
 
-- [ ] **[F5-6]** Buat `BayesianOptimizer` class di `src/services/bayesianOptimizer.ts` — _Sebagian: class ada, tetapi belum menjadi metode default._
+- [ ] **[F5-6]** Buat `BayesianOptimizer` class di `src/services/bayesianOptimizer.ts` — _Sebagian: class ada dan dijalankan di `/optimize` sebagai pembanding. Grid search masih metode utama; mengganti default adalah keputusan produk yang belum diambil._
   - Gantikan grid search sebagai metode default
   - Grid search tetap tersedia sebagai fallback / untuk parameter space kecil
 
@@ -485,7 +485,7 @@
   - Modelkan distribusi parameter untuk kedua grup dengan kernel density estimation
   - Pilih parameter berikutnya yang memaksimalkan rasio `p(good) / p(bad)`
 
-- [ ] **[F5-8]** Bandingkan efisiensi Bayesian vs Grid search di command `/optimize`: — _Sebagian: fungsi laporan ada di `bayesianOptimizer.ts`, belum dipanggil dari `/optimize`._
+- [ ] **[F5-8]** Bandingkan efisiensi Bayesian vs Grid search di command `/optimize`: — _Sebagian: `/optimize` menampilkan jumlah evaluasi dan skor terbaik kedua metode. Belum ada hitungan "evaluasi yang dibutuhkan untuk mencapai skor yang sama"._
   - Jumlah evaluasi yang diperlukan untuk mencapai skor yang sama
 
 ### 5.3 Monte Carlo Robustness Test
@@ -495,13 +495,13 @@
   - Hitung profit, max drawdown, Sharpe untuk setiap simulasi
   - Hasilkan distribusi: P5, P25, median, P75, P95
 
-- [ ] **[F5-10]** Tampilkan hasil Monte Carlo di output `/optimize`: — _Belum: teks ringkasan ada, tetapi belum muncul di `/optimize`._
+- [x] **[F5-10]** Tampilkan hasil Monte Carlo di output `/optimize`: — _Selesai: 1000 shuffle atas trade hasil terbaik. Max drawdown per trade belum dilacak, sehingga input drawdown-nya 0._
   - "Dalam 95% skenario, max drawdown < X%"
   - "Dalam 5% skenario terburuk, profit = Y%"
 
 ### 5.4 Multi-Objective Optimization
 
-- [ ] **[F5-11]** Tambah mode optimasi "Pareto Frontier" — tampilkan trade-off antara: — _Sebagian: `computeParetoFrontier` ada, tetapi dominasi belum memakai profit factor dan user belum bisa memilih titik._
+- [ ] **[F5-11]** Tambah mode optimasi "Pareto Frontier" — tampilkan trade-off antara: — _Sebagian: frontier tampil di `/optimize`, tetapi dominasi belum memakai profit factor dan user belum bisa memilih titik._
   - Return vs Drawdown
   - Win Rate vs Profit Factor
   - Biarkan user pilih titik di Pareto frontier sesuai preferensi risiko

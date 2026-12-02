@@ -115,6 +115,8 @@ export interface BacktestResult {
     profitFactor: number;
     startDate: Date;
     endDate: Date;
+    /** F5-3: labels such as `wfo_window_1` for results produced by a walk-forward window. */
+    tags?: string[];
 }
 
 export interface StrategyOptimizationParams {

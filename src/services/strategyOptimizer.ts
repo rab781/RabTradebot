@@ -496,6 +496,8 @@ ${Object.entries(parameterImportance)
             });
             const oosBacktest = await backtestEngine.runBacktest(outOfSampleData);
             const oosScore = this.calculateScore(oosBacktest);
+            // F5-3: tag the out-of-sample result with its window number.
+            oosBacktest.tags = [`wfo_window_${w + 1}`];
 
             const stabilityRatio = isScore !== 0 ? oosScore / isScore : 0;
             const windowResult: WFOWindowResult = {
