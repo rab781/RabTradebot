@@ -3,6 +3,15 @@ import * as cheerio from 'cheerio';
 import { ChutesService, ChutesAnalysis } from './chutesService';
 import { guardAiCall } from '../utils/aiCallGuard';
 import { logger } from '../utils/logger';
+import {
+    scoreText,
+    authorityWeight,
+    dedupeArticles,
+    redditWeight,
+    buildFearGreed,
+    formatFearGreedLine,
+    FearGreedIndex,
+} from './newsScoring';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -51,6 +60,8 @@ export interface NewsAnalysisResult {
     aiDurationMs?: number;
     /** Which engine produced the headline sentiment (F9-11). */
     sentimentSource: 'chutes' | 'keyword_fallback';
+    /** Crypto Fear & Greed index (F10-7); null when unavailable. */
+    fearGreedIndex?: FearGreedIndex | null;
 }
 
 export type AiStatus = 'done' | 'timeout' | 'error' | 'skip';
@@ -65,9 +76,13 @@ const RSS_SOURCES = [
     { url: 'https://decrypt.co/feed',                          name: 'Decrypt'       },
     { url: 'https://cryptoslate.com/feed/',                    name: 'CryptoSlate'   },
     { url: 'https://www.coindesk.com/arc/outboundfeeds/rss/',  name: 'CoinDesk'      },
+    // F10-6: crypto-specific feeds (checked: respond 200 with items).
+    { url: 'https://bitcoinmagazine.com/.rss/full/',           name: 'BitcoinMagazine' },
+    { url: 'https://thedefiant.io/feed',                       name: 'TheDefiant'    },
+    { url: 'https://ambcrypto.com/feed/',                      name: 'AMBCrypto'     },
 ];
 
-// Per-coin subreddit mapping
+// Per-coin subreddit mapping (F10-3: LINK, UNI, ATOM, NEAR added)
 const COIN_SUBREDDITS: Record<string, string> = {
     BTC:  'Bitcoin',
     ETH:  'ethereum',
@@ -79,20 +94,18 @@ const COIN_SUBREDDITS: Record<string, string> = {
     DOT:  'dot',
     MATIC:'0xPolygon',
     AVAX: 'Avax',
+    LINK: 'Chainlink',
+    UNI:  'Uniswap',
+    ATOM: 'cosmosnetwork',
+    NEAR: 'NEARProtocol',
 };
-
-const POSITIVE_WORDS = ['surge', 'bull', 'up', 'gain', 'positive', 'rise', 'growth', 'bullish',
-    'breakthrough', 'support', 'adoption', 'partnership', 'record', 'rally', 'soar',
-    'recover', 'inflow', 'buy', 'high', 'profit', 'win', 'moon', 'pump'];
-const NEGATIVE_WORDS = ['crash', 'bear', 'down', 'loss', 'negative', 'fall', 'decline', 'bearish',
-    'resistance', 'ban', 'hack', 'scam', 'fraud', 'fear', 'dump', 'sell', 'outflow',
-    'warning', 'collapse', 'suspect', 'penalty', 'fine', 'low', 'panic'];
 
 // ─── Class ────────────────────────────────────────────────────────────────────
 
 export class NewsAnalyzer {
     private cryptoPanicKey: string | null;
     private chutesService: ChutesService | null;
+    private redditToken: { value: string; expiresAt: number } | null = null;
 
     constructor(chutesService?: ChutesService) {
         this.cryptoPanicKey = process.env.CRYPTOPANIC_API_KEY || null;
@@ -115,16 +128,21 @@ export class NewsAnalyzer {
         const coinName = this.getBaseCurrency(symbol);
         logger.info(`[SCRAPE] [START] symbol=${symbol} coin=${coinName}`);
 
-        const [rssResult, redditResult, cryptoPanicResult] = await Promise.allSettled([
+        const [rssResult, redditResult, cryptoPanicResult, fearGreedResult] = await Promise.allSettled([
             this.fetchRSSFeeds(coinName),
             this.fetchReddit(coinName),
             this.fetchCryptoPanic(coinName),
+            this.fetchFearGreed(),
         ]);
 
-        const articles: NewsItem[] = [
+        // F10-11: the same story from several feeds is counted once.
+        const articles: NewsItem[] = dedupeArticles([
             ...(rssResult.status         === 'fulfilled' ? rssResult.value         : []),
             ...(cryptoPanicResult.status === 'fulfilled' ? cryptoPanicResult.value : []),
-        ];
+        ]);
+        // F10-7: macro sentiment; null when the index cannot be fetched.
+        const fearGreedIndex: FearGreedIndex | null =
+            fearGreedResult.status === 'fulfilled' ? fearGreedResult.value : null;
         const reddit: RedditPost[] = redditResult.status === 'fulfilled' ? redditResult.value : [];
 
         const rssCount = rssResult.status === 'fulfilled' ? rssResult.value.length : 0;
@@ -144,7 +162,8 @@ export class NewsAnalyzer {
             logger.warn(`[SCRAPE] [CRYPTOPANIC][ERROR] symbol=${symbol} message=${cryptoPanicResult.reason?.message || cryptoPanicResult.reason}`);
         }
 
-        const newsScore   = this.scoreTexts(articles.map(a => a.title + ' ' + a.summary));
+        // F10-9/F10-10: rule-based and lexicon scoring. F10-12: source authority multiplies each article.
+        const newsScore   = this.scoreArticles(articles);
         const redditScore = this.scoreReddit(reddit);
 
         const combinedScore = articles.length > 0 && reddit.length > 0
@@ -215,6 +234,7 @@ export class NewsAnalyzer {
             aiStatus,
             aiDurationMs,
             sentimentSource: aiAnalysis ? 'chutes' : 'keyword_fallback',
+            fearGreedIndex,
         };
     }
 
@@ -239,6 +259,11 @@ export class NewsAnalyzer {
             result.redditSentiment.posts.slice(0, 3).forEach(p => {
                 out += `• [r/${p.subreddit}] ${p.title} (↑${p.score})\n`;
             });
+        }
+
+        // F10-7: macro context line.
+        if (result.fearGreedIndex) {
+            out += `\n${formatFearGreedLine(result.fearGreedIndex)}\n`;
         }
 
         // If AI analysis is available, show it prominently instead of keyword-based sentiment
@@ -326,9 +351,16 @@ export class NewsAnalyzer {
         );
 
         const posts: RedditPost[] = [];
-        for (const r of settled) {
-            if (r.status === 'fulfilled') posts.push(...r.value);
-        }
+        settled.forEach((r, i) => {
+            if (r.status === 'fulfilled') {
+                posts.push(...r.value);
+            } else {
+                // F10-1 diagnosis: the per-subreddit failure was swallowed before, so Reddit=0 had no cause.
+                const reason = r.reason as any;
+                const status = reason?.response?.status ?? reason?.code ?? 'n/a';
+                logger.warn(`[SCRAPE] [REDDIT][SUB] r/${subreddits[i]} failed status=${status} message=${reason?.message ?? reason}`);
+            }
+        });
 
         // Deduplicate by URL
         const seen = new Set<string>();
@@ -338,13 +370,56 @@ export class NewsAnalyzer {
             .slice(0, 15);
     }
 
+    /**
+     * F10-1: Reddit "script" app credentials (client_credentials grant, no user login).
+     * Returns null when REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET are not set.
+     */
+    private async getRedditToken(): Promise<string | null> {
+        const id = process.env.REDDIT_CLIENT_ID;
+        const secret = process.env.REDDIT_CLIENT_SECRET;
+        if (!id || !secret) return null;
+
+        // Refresh one minute before expiry.
+        if (this.redditToken && Date.now() < this.redditToken.expiresAt - 60_000) {
+            return this.redditToken.value;
+        }
+
+        const basic = Buffer.from(`${id}:${secret}`).toString('base64');
+        const response = await axios.post(
+            'https://www.reddit.com/api/v1/access_token',
+            'grant_type=client_credentials',
+            {
+                timeout: 8000,
+                headers: {
+                    Authorization: `Basic ${basic}`,
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'User-Agent': this.redditUserAgent(),
+                },
+            }
+        );
+        const token: string | undefined = response.data?.access_token;
+        if (!token) throw new Error('Reddit token response had no access_token');
+
+        const expiresIn = Number(response.data?.expires_in) || 3600;
+        this.redditToken = { value: token, expiresAt: Date.now() + expiresIn * 1000 };
+        return token;
+    }
+
+    private redditUserAgent(): string {
+        return process.env.REDDIT_USER_AGENT || 'CryptoNewsBot/1.0 (by /u/cryptobot)';
+    }
+
     private async fetchSubreddit(subreddit: string, coinName: string): Promise<RedditPost[]> {
-        const url = `https://www.reddit.com/r/${subreddit}/search.json?q=${encodeURIComponent(coinName)}&sort=hot&limit=10&t=day`;
+        const token = await this.getRedditToken();
+        const base = token ? 'https://oauth.reddit.com' : 'https://www.reddit.com';
+        const path = token ? 'search' : 'search.json';
+        const url = `${base}/r/${subreddit}/${path}?q=${encodeURIComponent(coinName)}&sort=hot&limit=10&t=day`;
         const response = await axios.get(url, {
             timeout: 8000,
             headers: {
-                'User-Agent': 'CryptoNewsBot/1.0 (by /u/cryptobot)',
+                'User-Agent': this.redditUserAgent(),
                 'Accept': 'application/json',
+                ...(token ? { Authorization: `bearer ${token}` } : {}),
             },
         });
 
@@ -361,7 +436,11 @@ export class NewsAnalyzer {
 
     /** Optional: CryptoPanic free tier — set CRYPTOPANIC_API_KEY in .env */
     private async fetchCryptoPanic(coinName: string): Promise<NewsItem[]> {
-        if (!this.cryptoPanicKey) return [];
+        if (!this.cryptoPanicKey) {
+            // F10-5: say so instead of silently returning nothing.
+            logger.info('[SCRAPE] [CRYPTOPANIC] No API key configured, skipping');
+            return [];
+        }
 
         const url = `https://cryptopanic.com/api/v1/posts/?auth_token=${this.cryptoPanicKey}&currencies=${coinName.toUpperCase()}&public=true&kind=news`;
         const response = await axios.get(url, { timeout: 8000 });
@@ -378,25 +457,27 @@ export class NewsAnalyzer {
 
     // ── Sentiment Helpers ─────────────────────────────────────────────────────
 
-    private scoreTexts(texts: string[]): number {
+    private scoreArticles(articles: NewsItem[]): number {
         let score = 0;
-        for (const text of texts) {
-            const t = text.toLowerCase();
-            for (const w of POSITIVE_WORDS) if (t.includes(w)) score += 1;
-            for (const w of NEGATIVE_WORDS) if (t.includes(w)) score -= 1;
+        for (const a of articles) {
+            score += scoreText(a.title + ' ' + a.summary) * authorityWeight(a.source);
         }
         return score;
     }
 
     private scoreReddit(posts: RedditPost[]): number {
+        const now = Date.now();
         let score = 0;
         for (const post of posts) {
-            const t      = post.title.toLowerCase();
-            const weight = Math.log2(Math.max(post.score, 1) + 1);
-            for (const w of POSITIVE_WORDS) if (t.includes(w)) score += weight;
-            for (const w of NEGATIVE_WORDS) if (t.includes(w)) score -= weight;
+            score += scoreText(post.title) * redditWeight(post, now);
         }
         return score;
+    }
+
+    /** F10-7: alternative.me Fear & Greed index, free and without a key. */
+    private async fetchFearGreed(): Promise<FearGreedIndex | null> {
+        const response = await axios.get('https://api.alternative.me/fng/?limit=7', { timeout: 8000 });
+        return buildFearGreed(response.data?.data || []);
     }
 
     private sentimentLabel(score: number): string {

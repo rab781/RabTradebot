@@ -1,0 +1,19 @@
+{
+  "positive": {
+    "etf approval": 5,
+    "institutional buy": 3,
+    "mainnet launch": 2,
+    "partnership": 1.5
+  },
+  "negative": {
+    "sec lawsuit": -5,
+    "exchange hack": -4,
+    "rug pull": -5,
+    "regulatory ban": -4
+  },
+  "neutral": [
+    "correction normal",
+    "dip buying",
+    "to fail again"
+  ]
+}

@@ -1,0 +1,197 @@
+/**
+ * Pure scoring helpers for news and Reddit text (Fase 10).
+ * No network or config access, so every rule here can be tested directly.
+ */
+import lexiconRaw from '../data/cryptoSentimentLexicon.json';
+import type { NewsItem, RedditPost } from './newsAnalyzer';
+
+// ─── Word lists ───────────────────────────────────────────────────────────────
+
+export const POSITIVE_WORDS = ['surge', 'bull', 'up', 'gain', 'positive', 'rise', 'growth', 'bullish',
+    'breakthrough', 'support', 'adoption', 'partnership', 'record', 'rally', 'soar',
+    'recover', 'inflow', 'buy', 'high', 'profit', 'win', 'moon', 'pump'];
+
+export const NEGATIVE_WORDS = ['crash', 'bear', 'down', 'loss', 'negative', 'fall', 'decline', 'bearish',
+    'resistance', 'ban', 'hack', 'scam', 'fraud', 'fear', 'dump', 'sell', 'outflow',
+    'warning', 'collapse', 'suspect', 'penalty', 'fine', 'low', 'panic'];
+
+/** F10-9: a negator in front of a sentiment word flips its sign. */
+export const NEGATORS = new Set(['not', 'no', 'never', 'without', 'nor', 'cannot', 'cant', "can't",
+    "won't", "doesn't", "isn't", "don't", "didn't"]);
+
+/** F10-9: an intensity word in front of a sentiment word multiplies it. */
+export const INTENSIFIERS = new Set(['massive', 'huge', 'major', 'significant']);
+export const INTENSIFIER_WEIGHT = 1.5;
+
+// ─── Domain lexicon (F10-10) ──────────────────────────────────────────────────
+
+export interface CryptoLexicon {
+    positive: Record<string, number>;
+    negative: Record<string, number>;
+    neutral: string[];
+}
+
+export const CRYPTO_LEXICON: CryptoLexicon = lexiconRaw as CryptoLexicon;
+
+// ─── Tokenising ───────────────────────────────────────────────────────────────
+
+export function tokenize(text: string): string[] {
+    return text.toLowerCase().split(/[^a-z0-9']+/).filter(Boolean);
+}
+
+/**
+ * Sentiment score of one text.
+ * 1. Lexicon phrases are scored first and removed, so their words are not counted again.
+ * 2. Neutral phrases are removed with a score of 0.
+ * 3. Remaining words are scored, with negation (flip) and intensity (x1.5) looked up
+ *    within the two tokens before each sentiment word.
+ */
+export function scoreText(text: string, lexicon: CryptoLexicon = CRYPTO_LEXICON): number {
+    let working = ` ${tokenize(text).join(' ')} `;
+    let score = 0;
+
+    const phrases: Array<[string, number]> = [
+        ...Object.entries(lexicon.positive),
+        ...Object.entries(lexicon.negative),
+    ].sort((a, b) => b[0].length - a[0].length);
+
+    for (const [phrase, value] of phrases) {
+        const needle = ` ${phrase} `;
+        const hits = working.split(needle).length - 1;
+        if (hits > 0) {
+            score += hits * value;
+            working = working.split(needle).join(' | ');
+        }
+    }
+    for (const phrase of lexicon.neutral) {
+        working = working.split(` ${phrase} `).join(' | ');
+    }
+
+    const tokens = working.split(/\s+/).filter((t) => t && t !== '|');
+    for (let i = 0; i < tokens.length; i++) {
+        const token = tokens[i];
+        let sign = 0;
+        if (POSITIVE_WORDS.includes(token)) sign = 1;
+        else if (NEGATIVE_WORDS.includes(token)) sign = -1;
+        if (sign === 0) continue;
+
+        let magnitude = 1;
+        const window = tokens.slice(Math.max(0, i - 2), i);
+        if (window.some((w) => NEGATORS.has(w))) sign = -sign;
+        if (window.some((w) => INTENSIFIERS.has(w))) magnitude *= INTENSIFIER_WEIGHT;
+        score += sign * magnitude;
+    }
+
+    return score;
+}
+
+// ─── Source authority (F10-12) ────────────────────────────────────────────────
+
+const AUTHORITY: Array<[string, number]> = [
+    ['CoinDesk', 1.5],
+    ['BitcoinMagazine', 1.35],
+    ['CoinTelegraph', 1.2],
+    ['AMBCrypto', 1.1],
+];
+
+export function authorityWeight(source: string): number {
+    const hit = AUTHORITY.find(([name]) => source === name || source.startsWith(`${name}/`));
+    return hit ? hit[1] : 1.0;
+}
+
+// ─── Deduplication (F10-11) ───────────────────────────────────────────────────
+
+export const DUPLICATE_SIMILARITY = 0.8;
+
+function normaliseTitle(title: string): string {
+    return title.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function bigrams(text: string): Map<string, number> {
+    const counts = new Map<string, number>();
+    const s = ` ${text} `;
+    for (let i = 0; i < s.length - 1; i++) {
+        const gram = s.slice(i, i + 2);
+        counts.set(gram, (counts.get(gram) ?? 0) + 1);
+    }
+    return counts;
+}
+
+/** Dice coefficient on character bigrams, 0..1. */
+export function titleSimilarity(a: string, b: string): number {
+    const x = normaliseTitle(a);
+    const y = normaliseTitle(b);
+    if (!x || !y) return 0;
+    if (x === y) return 1;
+    const gx = bigrams(x);
+    const gy = bigrams(y);
+    let overlap = 0;
+    let totalX = 0;
+    let totalY = 0;
+    for (const n of gx.values()) totalX += n;
+    for (const n of gy.values()) totalY += n;
+    for (const [gram, n] of gx) overlap += Math.min(n, gy.get(gram) ?? 0);
+    return (2 * overlap) / (totalX + totalY);
+}
+
+/**
+ * Keeps one article from each group of near-identical titles: the one from the
+ * more authoritative source, or the first seen when the authority is equal.
+ */
+export function dedupeArticles(items: NewsItem[], threshold: number = DUPLICATE_SIMILARITY): NewsItem[] {
+    const kept: NewsItem[] = [];
+    for (const item of items) {
+        const idx = kept.findIndex((k) => titleSimilarity(k.title, item.title) >= threshold);
+        if (idx === -1) {
+            kept.push(item);
+        } else if (authorityWeight(item.source) > authorityWeight(kept[idx].source)) {
+            kept[idx] = item;
+        }
+    }
+    return kept;
+}
+
+// ─── Reddit weighting (F10-4) ─────────────────────────────────────────────────
+
+export const REDDIT_DECAY_AFTER_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * weight = log2(score + 1) * (1 + log2(comments / 10)), with the comment term
+ * floored at 0 so that a thread with few comments is not given a negative weight.
+ * Posts older than 12 hours count half.
+ */
+export function redditWeight(post: Pick<RedditPost, 'score' | 'numComments' | 'createdAt'>, now: number = Date.now()): number {
+    const engagement = Math.log2(Math.max(post.score, 1) + 1);
+    const commentFactor = 1 + Math.max(0, Math.log2(Math.max(post.numComments, 1) / 10));
+    const age = now - post.createdAt.getTime();
+    const decay = age > REDDIT_DECAY_AFTER_MS ? 0.5 : 1;
+    return engagement * commentFactor * decay;
+}
+
+// ─── Fear & Greed (F10-7) ─────────────────────────────────────────────────────
+
+export interface FearGreedIndex {
+    value: number;
+    label: string;
+    trend: 'improving' | 'worsening' | 'stable';
+}
+
+export function formatFearGreedLine(f: FearGreedIndex): string {
+    const arrow = f.trend === 'improving' ? '↑ improving' : f.trend === 'worsening' ? '↓ worsening' : '→ stable';
+    return `📊 Fear & Greed Index: ${f.value} (${f.label}) ${arrow}`;
+}
+
+/** Trend is today against yesterday; a change of 3 points or less is stable. */
+export function buildFearGreed(rows: Array<{ value: string | number; value_classification?: string }>): FearGreedIndex | null {
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    const today = Number(rows[0].value);
+    if (!Number.isFinite(today)) return null;
+    const yesterday = rows.length > 1 ? Number(rows[1].value) : today;
+    const delta = Number.isFinite(yesterday) ? today - yesterday : 0;
+    const trend: FearGreedIndex['trend'] = delta > 3 ? 'improving' : delta < -3 ? 'worsening' : 'stable';
+    return {
+        value: today,
+        label: rows[0].value_classification || 'Unknown',
+        trend,
+    };
+}

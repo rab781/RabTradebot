@@ -1169,25 +1169,25 @@ Alpha Vantage failed, trying Binance...                              ← provide
 
 ### 10.1 Perbaikan Reddit Data Collection
 
-- [ ] **[F10-1]** Implementasi Reddit OAuth2 (user-less auth) sebagai pengganti scraping anonymous
+- [ ] **[F10-1]** Implementasi Reddit OAuth2 (user-less auth) sebagai pengganti scraping anonymous — _Sebagian: kode ada dan aktif bila `REDDIT_CLIENT_ID` dan `REDDIT_CLIENT_SECRET` diisi. Belum diuji ke Reddit karena kredensial belum ada._
   - File: `src/services/newsAnalyzer.ts` → method `fetchSubreddit()`
   - Daftar Reddit App di `https://www.reddit.com/prefs/apps` → pilih `script` type
   - Tambah ke `.env`: `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, `REDDIT_USER_AGENT`
   - Endpoint: `POST https://www.reddit.com/api/v1/access_token` untuk dapat bearer token
   - Token valid 1 jam → cache token, auto-refresh saat expired
 
-- [ ] **[F10-2]** Update `fetchSubreddit()` untuk gunakan authenticated API
+- [ ] **[F10-2]** Update `fetchSubreddit()` untuk gunakan authenticated API — _Sebagian: token dicache dan diperbarui sebelum habis. Belum diuji ke Reddit._
   - Request: `GET https://oauth.reddit.com/r/{subreddit}/search?q={coin}&sort=hot&limit=10&t=day`
   - Header: `Authorization: bearer {access_token}`, `User-Agent: {REDDIT_USER_AGENT}`
   - Rate limit: 60 request/menit untuk authenticated → jauh lebih aman dari anonymous (10 req/menit)
 
-- [ ] **[F10-3]** Tambah subreddit baru yang relevan ke `COIN_SUBREDDITS`
+- [ ] **[F10-3]** Tambah subreddit baru yang relevan ke `COIN_SUBREDDITS` — _Sebagian: LINK, UNI, ATOM, NEAR ditambah. Fallback `algotrading` dan pencarian di r/CryptoCurrency belum._
   - File: `src/services/newsAnalyzer.ts`
   - Tambah: `LINK: 'Chainlink'`, `UNI: 'Uniswap'`, `ATOM: 'cosmosnetwork'`, `NEAR: 'NEARProtocol'`
   - Tambah universal fallback subreddits: `'algotrading'` (komunitas trading aktif)
   - Tambah check: jika coin tidak ada di mapping → gunakan keyword search di `r/CryptoCurrency`
 
-- [ ] **[F10-4]** Implementasi Reddit sentiment scoring yang lebih canggih
+- [x] **[F10-4]** Implementasi Reddit sentiment scoring yang lebih canggih — _Selesai, dengan satu koreksi: suku komentar dibatasi minimal 1 agar bobot tidak negatif._
   - File: `src/services/newsAnalyzer.ts` → method `scoreReddit()`
   - Sekarang: hanya title + score (upvote)
   - Update: tambah bobot `numComments` (viral discussion indicator)
@@ -1198,14 +1198,14 @@ Alpha Vantage failed, trying Binance...                              ← provide
 
 ### 10.2 Tambah Sumber Berita Baru
 
-- [ ] **[F10-5]** Tambah CryptoPanic ke pipeline secara aktif
+- [x] **[F10-5]** Tambah CryptoPanic ke pipeline secara aktif — _Selesai: log tanpa kunci dan `.env.example` berisi tautan pendaftaran._
   - File: `src/services/newsAnalyzer.ts` → method `fetchCryptoPanic()`
   - Masalah: saat ini `if (!this.cryptoPanicKey) return []` → tidak ada warning
   - Fix: tambah log `[SCRAPE] [CRYPTOPANIC] No API key configured, skipping`
   - Pastikan `CRYPTOPANIC_API_KEY` terdokumentasi di `.env.example` dengan link signup
   - Signup free tier: `https://cryptopanic.com/api/` — 50 posts/hari gratis
 
-- [ ] **[F10-6]** Tambah sumber RSS baru yang lebih spesifik crypto
+- [ ] **[F10-6]** Tambah sumber RSS baru yang lebih spesifik crypto — _Sebagian: BitcoinMagazine, TheDefiant, AMBCrypto ditambah dan dicek merespons. Blockworks tidak mengembalikan item. Filter tanpa kata "bitcoin" belum._
   - File: `src/services/newsAnalyzer.ts` → `RSS_SOURCES` array
   - Tambahkan:
     ```
@@ -1217,7 +1217,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
     ```
   - Update filter agar artikel relevan tanpa kata kunci "bitcoin" jika sedang analisis altcoin lain
 
-- [ ] **[F10-7]** Integrasi Fear & Greed Index sebagai sinyal macro
+- [x] **[F10-7]** Integrasi Fear & Greed Index sebagai sinyal macro — _Selesai: `fearGreedIndex` di hasil dan baris di `/analyze` (mode tanpa AI). Mode AI belum menampilkannya._
   - API: `https://api.alternative.me/fng/?limit=7` (FREE, tidak perlu API key)
   - Return: nilai 0–100 (0=Extreme Fear, 100=Extreme Greed) + label
   - Tambah ke `NewsAnalysisResult` interface: `fearGreedIndex: { value: number, label: string, trend: 'improving'|'worsening'|'stable' }`
@@ -1235,14 +1235,14 @@ Alpha Vantage failed, trying Binance...                              ← provide
 
 ### 10.3 Sentiment Scoring yang Lebih Akurat
 
-- [ ] **[F10-9]** Ganti keyword matching dengan **rule-based NLP** yang lebih akurat
+- [x] **[F10-9]** Ganti keyword matching dengan **rule-based NLP** yang lebih akurat — _Selesai: pencocokan kata utuh, negasi, dan intensifier. Context window hanya lewat daftar frasa netral._
   - File: `src/services/newsAnalyzer.ts` → method `scoreTexts()`
   - Masalah saat ini: kata "down" dalam "doubled down" diberi skor negatif (false negative)
   - Fix: tambah **negation handling** — jika kata positif/negatif didahului negasi (`not`, `no`, `never`, etc.) → balik skor
   - Tambah **context windows**: jika `fail` muncul tapi diikuti `to fail again` → neutral
   - Tambah **intensity modifiers**: `massive rally` > `rally` (bobot 1.5x untuk modifier kata: massive, huge, major, significant)
 
-- [ ] **[F10-10]** Implementasi **domain-specific crypto sentiment lexicon**
+- [x] **[F10-10]** Implementasi **domain-specific crypto sentiment lexicon** — _Selesai: lexicon di `src/data/cryptoSentimentLexicon.json`, dipakai `scoreText`. Berupa fungsi, bukan class `CryptoLexiconScorer`._
   - File baru: `src/data/cryptoSentimentLexicon.json`
   - Buat lexicon dengan skor +/- untuk kata-kata spesifik crypto:
     - Positif: `"etf approval": +5`, `"institutional buy": +3`, `"mainnet launch": +2`, `"partnership": +1.5`
@@ -1250,14 +1250,14 @@ Alpha Vantage failed, trying Binance...                              ← provide
     - Neutral (override): `"correction normal", "dip buying"` → tidak dihitung negatif
   - Buat `CryptoLexiconScorer` class yang lookup tabel ini sebelum keyword matching biasa
 
-- [ ] **[F10-11]** Implementasi article deduplication yang lebih cerdas
+- [x] **[F10-11]** Implementasi article deduplication yang lebih cerdas — _Selesai: Dice coefficient sendiri, tanpa library `string-similarity`._
   - File: `src/services/newsAnalyzer.ts`
   - Masalah saat ini: tidak ada dedup antar RSS sources → artikel yang sama dari CoinDesk bisa muncul di CryptoSlate juga
   - Fix: implementasi **fuzzy title matching** — jika `similarity(title1, title2) > 80%` → buang satu
   - Library: `npm install string-similarity` (lightweight, no dependency)
   - Ambil artikel dengan sumber lebih otoritatif jika duplikat terdeteksi
 
-- [ ] **[F10-12]** Tambah sentiment weighting berdasarkan source authority
+- [x] **[F10-12]** Tambah sentiment weighting berdasarkan source authority — _Selesai: CoinDesk 1.5, BitcoinMagazine 1.35, CoinTelegraph 1.2, AMBCrypto 1.1, lainnya 1.0._
   - File: `src/services/newsAnalyzer.ts`
   - Buat ranking authority: `CoinDesk > BitcoinMagazine > CoinTelegraph > AMBCrypto > others`
   - Artikel dari sumber authority tinggi → sentiment score * 1.5x weight

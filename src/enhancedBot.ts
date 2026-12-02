@@ -2,6 +2,7 @@ import { Telegraf, Markup } from 'telegraf';
 import { config } from 'dotenv';
 import { TechnicalAnalyzer } from './services/technicalAnalyzer';
 import { NewsAnalyzer } from './services/newsAnalyzer';
+import { formatFearGreedLine } from './services/newsScoring';
 import { SignalGenerator } from './services/signalGenerator';
 import { AdvancedAnalyzer } from './services/advancedAnalyzer';
 import { PriceAlertManager } from './services/priceAlertManager';
@@ -1470,7 +1471,7 @@ ${newsResult.traditionalNews.articles
 News Sentiment: ${newsResult.traditionalNews.sentiment}
 Reddit Sentiment: ${newsResult.redditSentiment.label}
 Combined: ${newsResult.combinedSentiment.label}
-Confidence: ${newsResult.combinedSentiment.confidence.toFixed(1)}%
+Confidence: ${newsResult.combinedSentiment.confidence.toFixed(1)}%${newsResult.fearGreedIndex ? `\n${formatFearGreedLine(newsResult.fearGreedIndex)}` : ''}
 
 💡 Set CHUTES_API_KEY to enable AI deep analysis from this scraped data.`);
       }
