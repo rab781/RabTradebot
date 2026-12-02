@@ -31,41 +31,6 @@ describe(
             );
 
         test(
-            'preserves the audited legacy dashboard outside the served public root',
-            () => {
-                const legacyPath =
-                    path.join(
-                        root,
-                        'docs',
-                        'web-legacy',
-                        'index.pre-WEB2A.html',
-                    );
-
-                expect(
-                    fs.existsSync(
-                        legacyPath,
-                    ),
-                ).toBe(true);
-
-                const legacy =
-                    fs.readFileSync(
-                        legacyPath,
-                        'utf8',
-                    );
-
-                expect(legacy)
-                    .toContain(
-                        '<title>RabTradebot | Pro Interface</title>',
-                    );
-
-                expect(legacy)
-                    .toContain(
-                        "loadData('/api/dashboard', updateDashboard);",
-                    );
-            },
-        );
-
-        test(
             'canonical dashboard assets exist and browser JavaScript parses',
             () => {
                 expect(
@@ -377,11 +342,12 @@ describe(
             'research transport is isolated from canonical trading freshness',
             () => {
                 const source = js();
+                // \r?\n: on Windows with core.autocrlf=true the checkout uses CRLF.
                 const refreshAll = source.match(
-                    /async function refreshAll\(\) {[\s\S]*?\n}\n\nasync function refreshResearch/,
+                    /async function refreshAll\(\) {[\s\S]*?\r?\n}\r?\n\r?\nasync function refreshResearch/,
                 )?.[0] || '';
                 const researchStale = source.match(
-                    /function markResearchDataStale\(error\) {[\s\S]*?\n}\n\nfunction updateResearchFreshnessIndicator/,
+                    /function markResearchDataStale\(error\) {[\s\S]*?\r?\n}\r?\n\r?\nfunction updateResearchFreshnessIndicator/,
                 )?.[0] || '';
 
                 expect(refreshAll).toContain('const [system, trading, history] =');

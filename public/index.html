@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RabTradebot | Operator Dashboard</title>
+  <link rel="stylesheet" href="/dashboard.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">RabTradebot <span class="tag">READ ONLY</span></div>
+    <div class="topbar-right">
+      <span id="freshnessBadge" class="badge">WAITING</span>
+      <span class="muted">Last updated: <span id="lastUpdated">—</span></span>
+      <button id="refreshButton" type="button">Refresh</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" role="status">Inspection only. This dashboard reads state and never submits orders or changes trading state.</div>
+
+  <main class="grid">
+    <section class="card">
+      <h2>System Status</h2>
+      <div class="row"><span>Core gate</span><span id="coreGate" class="badge">—</span></div>
+      <div class="row muted"><span>Detail</span><span id="coreDetail">—</span></div>
+      <div class="row"><span>Health</span><span id="healthBadge" class="badge">—</span></div>
+      <div class="row"><span>Venue</span><span id="venue">—</span></div>
+      <div class="row"><span>Product</span><span id="product">—</span></div>
+      <div class="row"><span>Position mode</span><span id="positionMode">—</span></div>
+      <div class="row"><span>Binance configured</span><span id="binanceConfigured">—</span></div>
+      <div class="row"><span>Startup recovery</span><span id="startupRecovery">—</span></div>
+      <div class="row"><span>Control mode</span><span id="controlMode">—</span></div>
+      <div class="row muted"><span>Blockers</span><span id="coreBlockers">—</span></div>
+    </section>
+
+    <section class="card">
+      <h2>Open Exposure</h2>
+      <div class="row"><span>State</span><span id="exposureState" class="badge">—</span></div>
+      <div class="row muted"><span>Detail</span><span id="exposureDetail">—</span></div>
+      <div class="row"><span>Positions</span><span id="positionCount">0</span></div>
+      <table>
+        <thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Entry</th><th>State</th></tr></thead>
+        <tbody id="positionsBody"></tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>Pending Reconciliation</h2>
+      <div class="row"><span>State</span><span id="reconState" class="badge">—</span></div>
+      <div class="row muted"><span>Detail</span><span id="reconDetail">—</span></div>
+      <div class="row"><span>Pending orders</span><span id="pendingCount">0</span></div>
+      <table>
+        <thead><tr><th>Order</th><th>Symbol</th><th>Status</th><th>Note</th></tr></thead>
+        <tbody id="pendingBody"></tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>Risk Monitor</h2>
+      <div class="row"><span>State</span><span id="riskState" class="badge">—</span></div>
+      <div class="row muted"><span>Detail</span><span id="riskDetail">—</span></div>
+    </section>
+
+    <section class="card">
+      <h2>Entry Permission</h2>
+      <div class="row"><span>NEW ENTRY</span><span id="entryBadge" class="badge">—</span></div>
+      <div class="row"><span>Runtime</span><span id="runtimeState">—</span></div>
+      <div class="row"><span>Market data</span><span id="marketStatus">—</span></div>
+      <div class="row"><span>Depth</span><span id="depthStatus">—</span></div>
+      <div class="row"><span>Features</span><span id="featureHealth">—</span></div>
+      <div class="row muted"><span>Blockers</span><span id="entryBlockers">—</span></div>
+    </section>
+
+    <section class="card wide">
+      <h2>Microstructure Gate</h2>
+      <div class="row">
+        <label for="symbolInput">Symbol</label>
+        <input id="symbolInput" type="text" value="BTCUSDT" maxlength="20" />
+        <button id="inspectButton" type="button">Inspect</button>
+      </div>
+      <p class="muted">Inspection only. Shows the gate state for a symbol; no action is taken.</p>
+    </section>
+
+    <section class="card wide">
+      <h2>Active Microstructure Runtimes <span class="badge" id="runtimeCount">0</span></h2>
+      <div id="runtimeCards" class="cards"></div>
+    </section>
+
+    <section class="card wide">
+      <h2>Execution Lifecycle History <span class="badge" id="historyCount">0</span></h2>
+      <p class="muted">SELL is displayed only as an exit of an existing position, never as a short entry.</p>
+      <table>
+        <thead>
+          <tr><th>Time</th><th>Symbol</th><th>Lifecycle</th><th>Intent</th><th>Exposure</th><th>Entry</th><th>Exit</th><th>P&amp;L %</th></tr>
+        </thead>
+        <tbody id="historyBody"></tbody>
+      </table>
+    </section>
+
+    <section class="card wide">
+      <h2>Session &amp; Acceptance Status</h2>
+      <p class="muted">Research data only. Views on this panel do not submit orders or mutate live trading state.</p>
+      <div class="row"><span>Research freshness</span><span id="researchFreshnessBadge" class="badge">—</span></div>
+      <div class="row"><span>Research gate</span><span id="researchGateBadge" class="badge">—</span></div>
+      <div class="row"><span>Registry</span><span id="researchRegistryState">—</span></div>
+      <div class="row"><span>Pre-US comparator</span><span id="preUsComparator">—</span></div>
+      <div class="row"><span>Final three-session comparator</span><span id="finalComparator">—</span></div>
+      <div class="row"><span>Transport</span><span id="researchTransportState">—</span></div>
+      <div class="row"><span>Regions</span><span id="researchRegions">—</span></div>
+      <div class="row muted"><span>Blockers</span><span id="researchBlockers">—</span></div>
+      <div class="row muted"><span>Last updated</span><span id="researchLastUpdated">—</span></div>
+      <h3>Sessions <span class="badge" id="researchSessionCount">0</span></h3>
+      <table>
+        <thead><tr><th>Session</th><th>Region</th><th>Dataset</th><th>Schema</th><th>Compatible</th><th>Files</th></tr></thead>
+        <tbody id="researchSessionsBody"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script src="/dashboard.js"></script>
+</body>
+</html>

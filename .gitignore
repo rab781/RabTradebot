@@ -138,6 +138,8 @@ out/
 # Charts directory (generated HTML files)
 charts/
 *.html
+# Dashboard entry page is source, not a generated file
+!public/index.html
 
 # VS Code settings
 .vscode/
