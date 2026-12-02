@@ -52,13 +52,17 @@ export interface BinanceHealthStatus {
 
 export class BinanceService {
     private readonly BASE_URL: string;
+    private readonly PUBLIC_BASE_URL: string;
     private apiKey: string;
     private apiSecret: string;
     private readonly httpsAgent?: https.Agent;
     private readonly proxyConfig?: AxiosProxyConfig;
 
     constructor() {
-        this.BASE_URL = resolveBinanceEndpoints().spotRestBaseUrl;
+        const endpoints = resolveBinanceEndpoints();
+        // Signed account calls follow BINANCE_TESTNET; public calls always use mainnet.
+        this.BASE_URL = endpoints.spotRestBaseUrl;
+        this.PUBLIC_BASE_URL = endpoints.spotPublicRestBaseUrl;
         this.apiKey = process.env.BINANCE_API_KEY || '';
         this.apiSecret = process.env.BINANCE_API_SECRET || '';
 
@@ -171,12 +175,12 @@ export class BinanceService {
 
         try {
             // 1. Ping – smallest possible call to measure latency
-            await axios.get(`${this.BASE_URL}/api/v3/ping`, this.requestConfig(8000));
+            await axios.get(`${this.PUBLIC_BASE_URL}/api/v3/ping`, this.requestConfig(8000));
             const latencyMs = Date.now() - start;
 
             // 2. Server time – calculate clock drift
             const t0 = Date.now();
-            const timeRes = await axios.get(`${this.BASE_URL}/api/v3/time`, this.requestConfig(8000));
+            const timeRes = await axios.get(`${this.PUBLIC_BASE_URL}/api/v3/time`, this.requestConfig(8000));
             const t1 = Date.now();
 
             const serverTime: number = timeRes.data.serverTime;
@@ -260,7 +264,7 @@ export class BinanceService {
      */
     async getRateLimits(): Promise<BinanceRateLimitInfo[]> {
         try {
-            const res = await axios.get(`${this.BASE_URL}/api/v3/exchangeInfo`, {
+            const res = await axios.get(`${this.PUBLIC_BASE_URL}/api/v3/exchangeInfo`, {
                 ...this.requestConfig(10000),
             });
             return (res.data.rateLimits ?? []) as BinanceRateLimitInfo[];

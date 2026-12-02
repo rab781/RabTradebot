@@ -1,6 +1,7 @@
 import axios from 'axios';
 import * as cheerio from 'cheerio';
 import { ChutesService, ChutesAnalysis } from './chutesService';
+import { guardAiCall } from '../utils/aiCallGuard';
 import { logger } from '../utils/logger';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -44,7 +45,18 @@ export interface NewsAnalysisResult {
     summary: string;
     /** AI-powered deep analysis from Chutes (only present when ChutesService is configured) */
     aiAnalysis?: ChutesAnalysis;
+    /** Terminal state of the AI attempt for this run (F9-9). */
+    aiStatus: AiStatus;
+    /** Wall time of the AI attempt in ms, when one was made (F9-10). */
+    aiDurationMs?: number;
+    /** Which engine produced the headline sentiment (F9-11). */
+    sentimentSource: 'chutes' | 'keyword_fallback';
 }
+
+export type AiStatus = 'done' | 'timeout' | 'error' | 'skip';
+
+/** Upper bound for one AI call before the caller falls back (F9-9). */
+export const AI_TIMEOUT_MS = 30_000;
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
@@ -145,19 +157,36 @@ export class NewsAnalyzer {
         );
 
         // If Chutes AI is configured, send REAL scraped data for deep analysis
+        // Every AI attempt ends in exactly one of DONE / TIMEOUT / ERROR (F9-9).
+        // When the AI does not produce a result, the keyword-based sentiment above
+        // is still returned and marked as the source (F9-11).
         let aiAnalysis: ChutesAnalysis | undefined;
+        let aiStatus: AiStatus = 'skip';
+        let aiDurationMs: number | undefined;
         if (this.chutesService?.isConfigured() && (articles.length > 0 || reddit.length > 0)) {
-            try {
-                logger.info(`[AI] [START] symbol=${symbol} articles=${articles.length} reddit=${reddit.length}`);
-                aiAnalysis = await this.chutesService.analyzeRealNews(
+            logger.info(`[AI] [START] symbol=${symbol} articles=${articles.length} reddit=${reddit.length}`);
+            const outcome = await guardAiCall(
+                () => this.chutesService!.analyzeRealNews(
                     symbol,
                     articles.map(a => ({ title: a.title, summary: a.summary, source: a.source, url: a.url })),
                     reddit.map(p => ({ title: p.title, subreddit: p.subreddit, score: p.score })),
                     currentPrice
-                );
+                ),
+                AI_TIMEOUT_MS,
+            );
+            aiDurationMs = outcome.durationMs;
+            logger.info(`[AI] [TIMING] symbol=${symbol} duration=${outcome.durationMs}ms`);
+
+            if (outcome.status === 'done') {
+                aiAnalysis = outcome.value;
+                aiStatus = 'done';
                 logger.info(`[AI] [DONE] symbol=${symbol} sentiment=${aiAnalysis.overallSentiment} direction=${aiAnalysis.marketMovement.direction} confidence=${aiAnalysis.marketMovement.confidence.toFixed(1)}%`);
-            } catch (err: any) {
-                logger.warn(`[AI] [ERROR] symbol=${symbol} message=${err.message}`);
+            } else if (outcome.status === 'timeout') {
+                aiStatus = 'timeout';
+                logger.warn(`[AI] [TIMEOUT] symbol=${symbol} after ${AI_TIMEOUT_MS / 1000}s; using keyword sentiment`);
+            } else {
+                aiStatus = 'error';
+                logger.warn(`[AI] [ERROR] symbol=${symbol} message=${outcome.error}`);
             }
         } else {
             logger.info(`[AI] [SKIP] symbol=${symbol} configured=${this.chutesService?.isConfigured() ? 'yes' : 'no'} articles=${articles.length} reddit=${reddit.length}`);
@@ -183,6 +212,9 @@ export class NewsAnalyzer {
             },
             summary: this.buildSummary(symbol, articles.length, reddit.length, combinedScore, confidence),
             aiAnalysis,
+            aiStatus,
+            aiDurationMs,
+            sentimentSource: aiAnalysis ? 'chutes' : 'keyword_fallback',
         };
     }
 

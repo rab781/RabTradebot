@@ -185,10 +185,10 @@ export class BinanceDataHealthChecker {
         this.symbol = (options.symbol ?? process.env.BINANCE_DATA_SYMBOL ?? 'BTCUSDT').trim().toUpperCase();
         this.interval = options.interval ?? process.env.BINANCE_DATA_INTERVAL ?? '1m';
         const endpoints = resolveBinanceEndpoints();
-        this.spotBaseUrl = (options.spotBaseUrl ?? endpoints.spotRestBaseUrl).replace(/\/$/, '');
-        this.futuresBaseUrl = (options.futuresBaseUrl ?? endpoints.futuresRestBaseUrl).replace(/\/$/, '');
+        this.spotBaseUrl = (options.spotBaseUrl ?? endpoints.spotPublicRestBaseUrl).replace(/\/$/, '');
+        this.futuresBaseUrl = (options.futuresBaseUrl ?? endpoints.futuresPublicRestBaseUrl).replace(/\/$/, '');
         this.spotWsBaseUrl = (options.spotWsBaseUrl ?? endpoints.spotMarketWsBaseUrl).replace(/\/$/, '');
-        this.futuresWsBaseUrl = (options.futuresWsBaseUrl ?? endpoints.futuresWsBaseUrl).replace(/\/$/, '');
+        this.futuresWsBaseUrl = (options.futuresWsBaseUrl ?? endpoints.futuresPublicWsBaseUrl).replace(/\/$/, '');
         this.timeoutMs = options.timeoutMs ?? 10_000;
         this.websocketTimeoutMs = options.websocketTimeoutMs ?? 15_000;
         this.apiKey = options.apiKey ?? process.env.BINANCE_API_KEY ?? '';

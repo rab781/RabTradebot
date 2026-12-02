@@ -3,14 +3,17 @@ import * as fs from 'fs';
 import * as https from 'https';
 import { logger } from '../utils/logger';
 import { resolveBinanceEndpoints } from './binanceEndpoints';
+import { TtlCache, candleTtlMs, CacheStats } from './marketDataCache';
 
 export class PublicCryptoService {
     private readonly BASE_URL: string;
+    /** F9-12: candles are cached per symbol/interval/limit with a per-interval TTL. */
+    private readonly candleCache = new TtlCache<any[]>();
     private readonly insecureAgent = new https.Agent({ rejectUnauthorized: false });
     private readonly secureAgent?: https.Agent;
 
     constructor() {
-        const configuredBase = resolveBinanceEndpoints().spotRestBaseUrl;
+        const configuredBase = resolveBinanceEndpoints().spotPublicRestBaseUrl;
         this.BASE_URL = `${configuredBase}/api/v3`;
 
         const caCertPath = process.env.BINANCE_CA_CERT_PATH || '';
@@ -64,7 +67,19 @@ export class PublicCryptoService {
         }
     }
 
+    /** F9-13: hit rate of the candle cache, for /healthcheck. */
+    getCandleCacheStats(): CacheStats {
+        return this.candleCache.stats();
+    }
+
     async getCandlestickData(symbol: string, interval: string = '1h', limit: number = 100): Promise<any[]> {
+        const cacheKey = `${symbol}|${interval}|${limit}`;
+        const cached = this.candleCache.get(cacheKey);
+        if (cached) {
+            logger.info(`[Cache HIT] ${cacheKey}`);
+            return cached;
+        }
+
         try {
             logger.info(`[PublicCryptoService] Fetching candlestick data for ${symbol} (${interval}, limit: ${limit})`);
             
@@ -78,6 +93,12 @@ export class PublicCryptoService {
             });
 
             logger.info(`[PublicCryptoService] Successfully fetched ${response.data.length} candles for ${symbol}`);
+            // F9-1: surface short responses instead of silently analysing less data.
+            if (response.data.length < limit * 0.8) {
+                logger.warn(`[PublicCryptoService] Short candle response for ${symbol} ${interval}: got ${response.data.length} of requested ${limit}`);
+            }
+            this.candleCache.set(cacheKey, response.data, candleTtlMs(interval));
+            logger.info(`[Cache SET] ${cacheKey}`);
             return response.data;
         } catch (error: any) {
             logger.error({ err: error.message }, `[PublicCryptoService] Error fetching candlestick data for ${symbol}:`);

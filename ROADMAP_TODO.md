@@ -953,6 +953,13 @@
 > **Prioritas:** 🔴 High — Berdasarkan bug nyata dari output bot produksi
 > **Target Score:** Bonus +5 pts (125/100)
 > **Trigger:** Analisis output bot `XRPUSDT` pada 2026-04-10 menemukan 6 gap kritis yang menurunkan kualitas sinyal secara diam-diam.
+>
+> **Status (2026-12-02): sebagian.**
+> - ✅ Selesai: F9-9 (batas waktu AI 30 detik, status DONE/TIMEOUT/ERROR), F9-11 (`aiStatus` dan `sentimentSource` di hasil; fallback keyword tetap mengisi sentimen).
+> - 🟡 Sebagian: F9-1 (peringatan saat candle kurang dari 80% limit; akar masalah 56/100 belum diinvestigasi), F9-5 (log per provider dan satu percobaan per provider; batas timeout 5 detik belum ada), F9-7 (circuit breaker di `TradingViewService` dan `getProviderCircuitStatus()`; belum tampil di `/healthcheck`), F9-10 (log timing AI; belum disimpan ke DB), F9-12 dan F9-13 (cache TTL hanya untuk candlestick; ticker dan recent trades belum; hit rate belum tampil di `/healthcheck`).
+> - 🧭 Keputusan data (2026-12-02): data publik (candle, ticker, depth, stream) selalu dari mainnet, sedangkan order dan akun privat tetap di testnet. Alasannya: candle testnet hanya 5 dari 100 untuk BTCUSDT 1h. `api.binance.com` memberi 403 ke IP server ini, jadi data publik memakai `data-api.binance.vision`.
+> - ⏳ Belum: F9-2, F9-3, F9-4, F9-6, F9-8, F9-14, F9-15, F9-16 sampai F9-18.
+> - Test: `tests/fase9-hardening.test.ts` (13 test).
 
 ### 🔍 Temuan dari Output Bot (Root Cause Analysis)
 
@@ -1035,7 +1042,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
 
 ### 9.3 Fix: Chutes AI Timeout & Error Visibility
 
-- [ ] **[F9-9]** Fix `[AI] [START]` yang tidak menghasilkan `[AI] [DONE]` atau `[AI] [ERROR]`
+- [x] **[F9-9]** Fix `[AI] [START]` yang tidak menghasilkan `[AI] [DONE]` atau `[AI] [ERROR]`
   - File: `src/services/newsAnalyzer.ts` → method `analyzeComprehensiveNews()`
   - Masalah probable: timeout di `chutesService.analyzeRealNews()` tidak di-catch dengan benar
   - Fix: wrap call ke `chutesService` dalam `Promise.race([call, timeout(30000)])` eksplisit
@@ -1051,7 +1058,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
   - Ini membantu identifikasi apakah model lambat atau ada bottleneck jaringan
   - Simpan timing ke DB jika tabel `ErrorLog` tersedia
 
-- [ ] **[F9-11]** Implementasi AI fallback saat Chutes timeout
+- [x] **[F9-11]** Implementasi AI fallback saat Chutes timeout
   - File: `src/services/newsAnalyzer.ts`
   - Jika Chutes AI timeout/error → fallback ke **keyword-based sentiment** yang sudah ada
   - Tambah flag di result: `aiAnalysis.source: 'chutes'|'keyword_fallback'`

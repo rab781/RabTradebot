@@ -21,7 +21,7 @@ export class DataManager {
     private proxyConfig?: AxiosProxyConfig;
 
     constructor() {
-        const configuredBase = resolveBinanceEndpoints().spotRestBaseUrl;
+        const configuredBase = resolveBinanceEndpoints().spotPublicRestBaseUrl;
         this.baseUrl = `${configuredBase}/api/v3`;
 
         const caCertPath = process.env.BINANCE_CA_CERT_PATH || '';

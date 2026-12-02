@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { resolveBinanceEndpoints } from './binanceEndpoints';
+import { ProviderCircuitBreaker } from './providerCircuitBreaker';
 import * as https from 'https';
 import { DataFrame } from '../types/dataframe';
 import { logger } from '../utils/logger';
@@ -13,12 +14,14 @@ export interface TradingViewConfig {
 
 export class TradingViewService {
     private config: TradingViewConfig;
+    /** F9-7: skip providers that keep failing instead of retrying them on every call. */
+    private readonly providerBreaker = new ProviderCircuitBreaker();
     private insecureAgent = new https.Agent({ rejectUnauthorized: false });
     private readonly binanceKlinesUrl: string;
     
     constructor(config: TradingViewConfig) {
         this.config = config;
-        const configuredBase = resolveBinanceEndpoints().spotRestBaseUrl;
+        const configuredBase = resolveBinanceEndpoints().spotPublicRestBaseUrl;
         this.binanceKlinesUrl = `${configuredBase}/api/v3/klines`;
     }
 
@@ -91,34 +94,41 @@ export class TradingViewService {
         * Fallback chain: Yahoo Finance -> Alpha Vantage -> Binance -> CryptoCompare
      */
     async getMarketData(symbol: string, interval: string = '5m'): Promise<DataFrame | null> {
-        // Try Yahoo Finance first (FREE)
-        try {
-            return await this.getYahooFinanceData(symbol, interval);
-        } catch (error) {
-            logger.info('Yahoo Finance failed, trying Alpha Vantage...');
+        const providers: Array<{ name: string; fetch: () => Promise<DataFrame> }> = [
+            { name: 'yahoo', fetch: () => this.getYahooFinanceData(symbol, interval) },
+            { name: 'alphavantage', fetch: () => this.getAlphaVantageData(symbol, interval) },
+            { name: 'binance', fetch: () => this.getBinanceData(symbol, interval) },
+            { name: 'cryptocompare', fetch: () => this.getCryptoCompareData(symbol, interval) },
+        ];
+
+        for (const provider of providers) {
+            // F9-7: an open circuit is skipped without a network call.
+            if (!this.providerBreaker.canRequest(provider.name)) {
+                logger.info(`[Provider] ${provider.name} skipped: circuit OPEN`);
+                continue;
+            }
+
+            const startedAt = Date.now();
+            try {
+                const frame = await provider.fetch();
+                this.providerBreaker.recordSuccess(provider.name);
+                return frame;
+            } catch (error: any) {
+                this.providerBreaker.recordFailure(provider.name);
+                // F9-5: one attempt per provider, with a per-provider failure log.
+                logger.info(
+                    `[Provider] ${provider.name} failed in ${Date.now() - startedAt}ms: ${error?.message ?? error}`
+                );
+            }
         }
 
-        // Try Alpha Vantage (FREE with API key)
-        try {
-            return await this.getAlphaVantageData(symbol, interval);
-        } catch (error) {
-            logger.info('Alpha Vantage failed, trying Binance...');
-        }
+        logger.error(`[Provider] all data sources failed for ${symbol} ${interval}`);
+        return null;
+    }
 
-        // Try Binance (FREE with generous limits)
-        try {
-            return await this.getBinanceData(symbol, interval);
-        } catch (error) {
-            logger.info('Binance failed, trying CryptoCompare...');
-        }
-
-        // Try CryptoCompare (FREE public endpoint)
-        try {
-            return await this.getCryptoCompareData(symbol, interval);
-        } catch (error) {
-            logger.error({ err: error }, 'All data sources failed:');
-            return null;
-        }
+    /** F9-7: circuit state per provider, for /healthcheck. */
+    getProviderCircuitStatus() {
+        return this.providerBreaker.getSnapshot();
     }
 
     async getSpotPrice(symbol: string): Promise<number | null> {

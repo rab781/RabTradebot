@@ -1,27 +1,44 @@
 /**
  * Single source of truth for Binance endpoints.
  *
- * BINANCE_TESTNET=true switches every Binance client (REST, market WebSocket,
- * user-data WebSocket API, USD-M futures) to its testnet counterpart. Explicit
- * BINANCE_*_URL overrides always win over both defaults.
+ * Two classes of traffic are kept apart:
+ *
+ *  - PRIVATE (signed account, order and user-data traffic): follows
+ *    BINANCE_TESTNET. When it is true, these go to the testnet hosts.
+ *  - PUBLIC (market data: candles, tickers, order books, public streams):
+ *    always mainnet. Testnet order books and candles are too sparse to
+ *    analyse, so analysis reads real market data even when orders are
+ *    routed to testnet.
+ *
+ * Explicit BINANCE_*_URL overrides always win over these defaults.
  */
 
 export interface BinanceEndpoints {
     testnet: boolean;
-    /** Spot REST root, without /api/v3. */
+
+    // ── Private (follows BINANCE_TESTNET) ──────────────────────────────────
+    /** Signed spot REST root (account, orders), without /api/v3. */
     spotRestBaseUrl: string;
-    /** Spot public market-data REST root (order book snapshots, candles). */
-    spotPublicDataRestBaseUrl: string;
-    /** Spot combined/market stream root (kline, ticker, listenKey streams). */
-    spotMarketWsBaseUrl: string;
-    /** Spot public data stream root (depth and trade streams). */
-    spotDataStreamBaseUrl: string;
     /** Spot authenticated WebSocket API (order placement and user data). */
     spotWsApiUrl: string;
-    /** USD-M futures REST root. */
+    /** USD-M futures signed REST root. */
     futuresRestBaseUrl: string;
-    /** USD-M futures WebSocket root. */
+    /** USD-M futures WebSocket root for authenticated use. */
     futuresWsBaseUrl: string;
+
+    // ── Public (always mainnet) ────────────────────────────────────────────
+    /** Public spot REST root for ping, time, exchangeInfo, candles, tickers. */
+    spotPublicRestBaseUrl: string;
+    /** Public market-data REST root for order book snapshots and candles. */
+    spotPublicDataRestBaseUrl: string;
+    /** Public combined stream root (kline, ticker, listenKey streams). */
+    spotMarketWsBaseUrl: string;
+    /** Public depth and trade stream root. */
+    spotDataStreamBaseUrl: string;
+    /** Public USD-M futures REST root (market data only). */
+    futuresPublicRestBaseUrl: string;
+    /** Public USD-M futures WebSocket root (market data only). */
+    futuresPublicWsBaseUrl: string;
 }
 
 export function isBinanceTestnetEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -38,22 +55,12 @@ export function resolveBinanceEndpoints(env: NodeJS.ProcessEnv = process.env): B
 
     return {
         testnet,
+
         spotRestBaseUrl: pickUrl(
             env.BINANCE_BASE_URL,
             testnet
                 ? pickUrl(env.BINANCE_TESTNET_URL, 'https://testnet.binance.vision')
                 : 'https://api.binance.com',
-        ),
-        spotPublicDataRestBaseUrl: testnet
-            ? pickUrl(env.BINANCE_TESTNET_URL, 'https://testnet.binance.vision')
-            : 'https://data-api.binance.vision',
-        spotMarketWsBaseUrl: pickUrl(
-            env.BINANCE_SPOT_WS_BASE_URL,
-            testnet ? 'wss://stream.testnet.binance.vision:9443' : 'wss://stream.binance.com:9443',
-        ),
-        spotDataStreamBaseUrl: pickUrl(
-            env.BINANCE_SPOT_WS_BASE_URL,
-            testnet ? 'wss://stream.testnet.binance.vision:9443' : 'wss://data-stream.binance.vision',
         ),
         spotWsApiUrl: (env.BINANCE_WS_API_URL || '').trim()
             || (testnet
@@ -67,5 +74,18 @@ export function resolveBinanceEndpoints(env: NodeJS.ProcessEnv = process.env): B
             env.BINANCE_FUTURES_WS_BASE_URL,
             testnet ? 'wss://stream.binancefuture.com' : 'wss://fstream.binance.com',
         ),
+
+        // data-api.binance.vision serves the same public market-data endpoints as
+        // api.binance.com and is not subject to the regional 403 block that
+        // api.binance.com applies to some server IPs.
+        spotPublicRestBaseUrl: pickUrl(
+            env.BINANCE_PUBLIC_BASE_URL || env.BINANCE_BASE_URL,
+            'https://data-api.binance.vision',
+        ),
+        spotPublicDataRestBaseUrl: 'https://data-api.binance.vision',
+        spotMarketWsBaseUrl: pickUrl(env.BINANCE_SPOT_WS_BASE_URL, 'wss://stream.binance.com:9443'),
+        spotDataStreamBaseUrl: pickUrl(env.BINANCE_SPOT_WS_BASE_URL, 'wss://data-stream.binance.vision'),
+        futuresPublicRestBaseUrl: pickUrl(env.BINANCE_FUTURES_PUBLIC_BASE_URL, 'https://fapi.binance.com'),
+        futuresPublicWsBaseUrl: pickUrl(env.BINANCE_FUTURES_PUBLIC_WS_BASE_URL, 'wss://fstream.binance.com'),
     };
 }
