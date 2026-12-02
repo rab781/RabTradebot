@@ -1306,13 +1306,13 @@ Alpha Vantage failed, trying Binance...                              ← provide
   - Index: `(symbol, publishedAt)` untuk query efisien
   - Simpan artikel yang di-fetch agar bisa di-backtest kualitas sentiment signal
 
-- [ ] **[F10-17]** Implementasi historical sentiment scoring
+- [x] **[F10-17]** Implementasi historical sentiment scoring — _Selesai: `evaluateSentimentAccuracy` dan baris di `/mlstats <SYMBOL>`. Ukuran ini hanya mengukur arah sentimen harian terhadap arah harga harian, dan baru bermakna setelah artikel terkumpul beberapa hari._
   - Setelah N hari, kita bisa compare: "saat sentiment = very positive, apa yang terjadi pada harga?"
   - Buat method `evaluateSentimentAccuracy(lookbackDays: number)` di `NewsAnalyzer`
   - Bandingkan `sentimentScore` dengan `priceChange24h` pada hari yang sama
   - Tampilkan di `/mlstats`: `"News Sentiment Signal Accuracy (last 30d): 67%"`
 
-- [ ] **[F10-18]** Tambah news data ke feature engineering untuk ML model
+- [ ] **[F10-18]** Tambah news data ke feature engineering untuk ML model — _Belum: diblokir. (1) Data berita historis baru mulai terkumpul, jadi belum ada seri pelatihan yang layak. (2) Menambah fitur mengubah bentuk input `SimpleGRUModel`, sehingga model tersimpan tidak bisa dimuat dan harus dilatih ulang._
   - File: `src/services/featureEngineering.ts`
   - Tambah feature baru (3 features):
     - `sentimentScore` — nilai -1 hingga +1 dari combined news+reddit

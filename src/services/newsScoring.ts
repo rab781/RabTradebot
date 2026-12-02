@@ -249,6 +249,75 @@ export function formatCatalystBlock(events: UpcomingEvent[], symbol: string, now
     return `⚡ UPCOMING CATALYST (< 24h):\n${lines.join('\n')}\n⚠️ High volatility expected around this event`;
 }
 
+// ─── Historical accuracy (F10-17) ─────────────────────────────────────────────
+
+export interface SentimentSample {
+    day: string; // YYYY-MM-DD (UTC)
+    sentimentScore: number;
+}
+
+export interface DailyBar {
+    day: string; // YYYY-MM-DD (UTC)
+    changePct: number; // (close - open) / open * 100
+}
+
+export function utcDay(date: Date): string {
+    return date.toISOString().slice(0, 10);
+}
+
+/** Daily bars from Binance kline rows: [openTime, open, high, low, close, ...]. */
+export function dailyBarsFromKlines(klines: any[]): DailyBar[] {
+    const bars: DailyBar[] = [];
+    for (const k of klines || []) {
+        const open = Number(k?.[1]);
+        const close = Number(k?.[4]);
+        const openTime = Number(k?.[0]);
+        if (!Number.isFinite(open) || !Number.isFinite(close) || open === 0 || !Number.isFinite(openTime)) continue;
+        bars.push({ day: utcDay(new Date(openTime)), changePct: ((close - open) / open) * 100 });
+    }
+    return bars;
+}
+
+export interface SentimentAccuracy {
+    evaluated: number;
+    correct: number;
+    accuracyPct: number | null;
+}
+
+/**
+ * For each day with a clear sentiment (|average| >= threshold) and a price bar,
+ * the signal is correct when the sentiment sign matches the day's price direction.
+ * Days with a zero price move or a weak sentiment are not counted.
+ */
+export function scoreSentimentAccuracy(
+    samples: SentimentSample[],
+    bars: DailyBar[],
+    threshold: number = 0.5
+): SentimentAccuracy {
+    const byDay = new Map<string, { sum: number; n: number }>();
+    for (const s of samples) {
+        const cur = byDay.get(s.day) ?? { sum: 0, n: 0 };
+        cur.sum += s.sentimentScore;
+        cur.n += 1;
+        byDay.set(s.day, cur);
+    }
+    let evaluated = 0;
+    let correct = 0;
+    for (const bar of bars) {
+        const day = byDay.get(bar.day);
+        if (!day || day.n === 0 || bar.changePct === 0) continue;
+        const avg = day.sum / day.n;
+        if (Math.abs(avg) < threshold) continue;
+        evaluated += 1;
+        if (Math.sign(avg) === Math.sign(bar.changePct)) correct += 1;
+    }
+    return {
+        evaluated,
+        correct,
+        accuracyPct: evaluated === 0 ? null : Math.round((correct / evaluated) * 1000) / 10,
+    };
+}
+
 // ─── Fear & Greed (F10-7) ─────────────────────────────────────────────────────
 
 export interface FearGreedIndex {

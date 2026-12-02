@@ -16,6 +16,10 @@ import {
     parseCoindarEvents,
     formatCatalystBlock,
     UpcomingEvent,
+    SentimentAccuracy,
+    scoreSentimentAccuracy,
+    dailyBarsFromKlines,
+    utcDay,
 } from './newsScoring';
 import { getPrisma } from './databaseService';
 
@@ -554,6 +558,26 @@ export class NewsAnalyzer {
         } catch (error) {
             logger.warn(`[NEWS] [PERSIST][ERROR] symbol=${symbol} message=${(error as Error).message}`);
         }
+    }
+
+    /**
+     * F10-17: how often the day's average article sentiment matched the day's
+     * price direction, over the stored articles. `fetchDailyKlines` is injected so
+     * the caller decides where prices come from.
+     */
+    async evaluateSentimentAccuracy(
+        symbol: string,
+        lookbackDays: number,
+        fetchDailyKlines: (symbol: string, limit: number) => Promise<any[]>
+    ): Promise<{ symbol: string; lookbackDays: number } & SentimentAccuracy> {
+        const since = new Date(Date.now() - lookbackDays * 86_400_000);
+        const rows = await getPrisma().newsArticle.findMany({
+            where: { symbol, publishedAt: { gte: since } },
+            select: { publishedAt: true, sentimentScore: true },
+        });
+        const samples = rows.map(r => ({ day: utcDay(r.publishedAt), sentimentScore: r.sentimentScore }));
+        const klines = await fetchDailyKlines(symbol, lookbackDays + 2);
+        return { symbol, lookbackDays, ...scoreSentimentAccuracy(samples, dailyBarsFromKlines(klines)) };
     }
 
     /**

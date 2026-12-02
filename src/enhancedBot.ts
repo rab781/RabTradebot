@@ -4105,6 +4105,22 @@ Confidence: ${(symbolStats.avgConfidence * 100).toFixed(1)}%
             `;
     }
 
+    // F10-17: news sentiment vs next-day price direction, for the symbol asked about.
+    if (symbol) {
+      try {
+        const news = await newsAnalyzer.evaluateSentimentAccuracy(
+          symbol,
+          30,
+          (s, limit) => publicCryptoService.getCandlestickData(s, '1d', limit)
+        );
+        statsMessage += news.accuracyPct === null
+          ? `\n📰 News Sentiment Signal Accuracy (last 30d): not enough data\n`
+          : `\n📰 News Sentiment Signal Accuracy (last 30d): ${news.accuracyPct.toFixed(0)}% (${news.correct}/${news.evaluated} days)\n`;
+      } catch (error) {
+        logger.warn(`[MLSTATS] news accuracy unavailable for ${symbol}: ${(error as Error).message}`);
+      }
+    }
+
     statsMessage += `
 \n💡 Use /mlstats [SYMBOL] for symbol-specific stats
 💡 Use /mlpredict to make new predictions
