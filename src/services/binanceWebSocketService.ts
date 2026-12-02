@@ -1,5 +1,6 @@
 import WebSocket from 'ws';
 import crypto from 'crypto';
+import { resolveBinanceEndpoints } from './binanceEndpoints';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -69,7 +70,10 @@ interface StreamMeta {
 
 // ─── Constants ─────────────────────────────────────────────────────────────────
 
-const WS_BASE_URL = 'wss://stream.binance.com:9443/ws';
+// Resolved at call time: .env is loaded after this module is imported.
+function marketWsBaseUrl(): string {
+    return `${resolveBinanceEndpoints().spotMarketWsBaseUrl}/ws`;
+}
 const MAX_RECONNECT_ATTEMPTS = 5;
 const RECONNECT_BASE_DELAY_MS = 1000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
@@ -98,7 +102,7 @@ export class BinanceWebSocketService {
         const key = this.tickerKey(symbol);
         if (this.streams.has(key)) return; // already subscribed
 
-        const url = `${WS_BASE_URL}/${symbol.toLowerCase()}@ticker`;
+        const url = `${marketWsBaseUrl()}/${symbol.toLowerCase()}@ticker`;
         this.openStream(key, url, 'ticker', symbol, (raw) => {
             const d = JSON.parse(raw);
             callback({
@@ -124,7 +128,7 @@ export class BinanceWebSocketService {
         const key = this.klineKey(symbol, interval);
         if (this.streams.has(key)) return;
 
-        const url = `${WS_BASE_URL}/${symbol.toLowerCase()}@kline_${interval}`;
+        const url = `${marketWsBaseUrl()}/${symbol.toLowerCase()}@kline_${interval}`;
         this.openStream(key, url, 'kline', symbol, (raw) => {
             const d = JSON.parse(raw);
             const k = d.k;
@@ -151,7 +155,7 @@ export class BinanceWebSocketService {
         const key = `userData_${listenKey.slice(0, 8)}`;
         if (this.streams.has(key)) return;
 
-        const url = `${WS_BASE_URL}/${listenKey}`;
+        const url = `${marketWsBaseUrl()}/${listenKey}`;
         this.openStream(key, url, 'userData', 'userData', (raw) => {
             this.dispatchUserDataEvent(JSON.parse(raw), callbacks);
         });
@@ -178,12 +182,7 @@ export class BinanceWebSocketService {
         const key = 'userData_wsapi';
         if (this.streams.has(key)) return;
 
-        const testnetEnabled = /^(1|true|yes)$/i.test(process.env.BINANCE_TESTNET || '');
-        const url = options.wsApiUrl
-            || process.env.BINANCE_WS_API_URL
-            || (testnetEnabled
-                ? 'wss://ws-api.testnet.binance.vision/ws-api/v3'
-                : 'wss://ws-api.binance.com:443/ws-api/v3');
+        const url = options.wsApiUrl || resolveBinanceEndpoints().spotWsApiUrl;
 
         const onMessage = (raw: string) => {
             const envelope = JSON.parse(raw);

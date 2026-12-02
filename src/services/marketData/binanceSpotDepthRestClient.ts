@@ -1,7 +1,11 @@
 import axios, { AxiosInstance } from 'axios';
+import { resolveBinanceEndpoints } from '../binanceEndpoints';
 import { SpotDepthLevel, SpotDepthRestPort, SpotDepthSnapshot } from './spotDepthTypes';
 
-const DEFAULT_BASE_URL = 'https://data-api.binance.vision';
+// Resolved at call time: .env is loaded after this module is imported.
+function defaultBaseUrl(): string {
+    return resolveBinanceEndpoints().spotPublicDataRestBaseUrl;
+}
 
 function parseDepthLevel(raw: unknown, side: 'bid' | 'ask'): SpotDepthLevel {
     if (!Array.isArray(raw) || raw.length < 2) {
@@ -54,7 +58,7 @@ export function parseRestDepthSnapshot(
 export class BinanceSpotDepthRestClient implements SpotDepthRestPort {
     private readonly http: AxiosInstance;
 
-    constructor(baseUrl = DEFAULT_BASE_URL, timeoutMs = 10_000) {
+    constructor(baseUrl = defaultBaseUrl(), timeoutMs = 10_000) {
         this.http = axios.create({ baseURL: baseUrl, timeout: timeoutMs });
     }
 

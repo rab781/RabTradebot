@@ -1,4 +1,5 @@
 import axios, { AxiosInstance } from 'axios';
+import { resolveBinanceEndpoints } from '../binanceEndpoints';
 import {
     SpotAggregateTrade,
     SpotBookTicker,
@@ -6,7 +7,10 @@ import {
     SpotRestMarketDataPort,
 } from './spotMarketDataTypes';
 
-const DEFAULT_BASE_URL = 'https://data-api.binance.vision';
+// Resolved at call time: .env is loaded after this module is imported.
+function defaultBaseUrl(): string {
+    return resolveBinanceEndpoints().spotPublicDataRestBaseUrl;
+}
 
 function finiteNumber(value: unknown, field: string): number {
     const parsed = typeof value === 'number' ? value : Number(value);
@@ -133,7 +137,7 @@ export function parseRestAggregateTrade(symbol: string, raw: unknown, now = Date
 export class BinanceSpotRestMarketDataClient implements SpotRestMarketDataPort {
     private readonly http: AxiosInstance;
 
-    constructor(baseUrl = DEFAULT_BASE_URL, timeoutMs = 10_000) {
+    constructor(baseUrl = defaultBaseUrl(), timeoutMs = 10_000) {
         this.http = axios.create({
             baseURL: baseUrl,
             timeout: timeoutMs,

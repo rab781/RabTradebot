@@ -1,4 +1,5 @@
 import { DataFrame, OHLCVCandle, DataFrameBuilder } from '../types/dataframe';
+import { resolveBinanceEndpoints } from './binanceEndpoints';
 import axios, { AxiosProxyConfig } from 'axios';
 import * as fs from 'fs';
 import * as https from 'https';
@@ -20,8 +21,8 @@ export class DataManager {
     private proxyConfig?: AxiosProxyConfig;
 
     constructor() {
-        const configuredBase = process.env.BINANCE_BASE_URL || 'https://api.binance.com';
-        this.baseUrl = `${configuredBase.replace(/\/$/, '')}/api/v3`;
+        const configuredBase = resolveBinanceEndpoints().spotRestBaseUrl;
+        this.baseUrl = `${configuredBase}/api/v3`;
 
         const caCertPath = process.env.BINANCE_CA_CERT_PATH || '';
         if (caCertPath) {

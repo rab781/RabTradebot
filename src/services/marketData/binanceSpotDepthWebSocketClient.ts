@@ -1,4 +1,5 @@
 import WebSocket from 'ws';
+import { resolveBinanceEndpoints } from '../binanceEndpoints';
 import {
     SpotDepthLevel,
     SpotDepthLifecycleEvent,
@@ -6,7 +7,10 @@ import {
     SpotDepthWebSocketPort,
 } from './spotDepthTypes';
 
-const DEFAULT_STREAM_BASE_URL = 'wss://data-stream.binance.vision';
+// Resolved at call time: .env is loaded after this module is imported.
+function defaultStreamBaseUrl(): string {
+    return resolveBinanceEndpoints().spotDataStreamBaseUrl;
+}
 
 function parseLevel(raw: unknown, side: 'bid' | 'ask'): SpotDepthLevel {
     if (!Array.isArray(raw) || raw.length < 2) {
@@ -25,7 +29,7 @@ function parseLevel(raw: unknown, side: 'bid' | 'ask'): SpotDepthLevel {
 
 export function buildBinanceSpotDepthStreamUrl(
     symbol: string,
-    baseUrl = DEFAULT_STREAM_BASE_URL,
+    baseUrl = defaultStreamBaseUrl(),
 ): string {
     return `${baseUrl.replace(/\/$/, '')}/ws/${symbol.toLowerCase()}@depth@100ms`;
 }
@@ -81,7 +85,7 @@ export class BinanceSpotDepthWebSocketClient implements SpotDepthWebSocketPort {
     private readonly maxReconnectDelayMs: number;
 
     constructor(options: BinanceSpotDepthWebSocketClientOptions = {}) {
-        this.baseUrl = options.baseUrl ?? DEFAULT_STREAM_BASE_URL;
+        this.baseUrl = options.baseUrl ?? defaultStreamBaseUrl();
         this.initialReconnectDelayMs = options.initialReconnectDelayMs ?? 1_000;
         this.maxReconnectDelayMs = options.maxReconnectDelayMs ?? 30_000;
     }

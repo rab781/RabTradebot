@@ -1,4 +1,5 @@
 import WebSocket from 'ws';
+import { resolveBinanceEndpoints } from '../binanceEndpoints';
 import {
     SpotAggregateTrade,
     SpotBookTicker,
@@ -8,7 +9,10 @@ import {
     SpotWebSocketPort,
 } from './spotMarketDataTypes';
 
-const DEFAULT_STREAM_BASE_URL = 'wss://data-stream.binance.vision';
+// Resolved at call time: .env is loaded after this module is imported.
+function defaultStreamBaseUrl(): string {
+    return resolveBinanceEndpoints().spotDataStreamBaseUrl;
+}
 
 function finiteNumber(value: unknown, field: string): number {
     const parsed = typeof value === 'number' ? value : Number(value);
@@ -28,7 +32,7 @@ function positive(value: number, field: string): number {
 export function buildBinanceSpotCombinedStreamUrl(
     symbol: string,
     interval: string,
-    baseUrl = DEFAULT_STREAM_BASE_URL,
+    baseUrl = defaultStreamBaseUrl(),
 ): string {
     const lower = symbol.toLowerCase();
     const streams = [
@@ -151,7 +155,7 @@ export class BinanceSpotWebSocketClient implements SpotWebSocketPort {
     private readonly maxReconnectDelayMs: number;
 
     constructor(options: BinanceSpotWebSocketClientOptions = {}) {
-        this.baseUrl = options.baseUrl ?? DEFAULT_STREAM_BASE_URL;
+        this.baseUrl = options.baseUrl ?? defaultStreamBaseUrl();
         this.initialReconnectDelayMs = options.initialReconnectDelayMs ?? 1_000;
         this.maxReconnectDelayMs = options.maxReconnectDelayMs ?? 30_000;
     }

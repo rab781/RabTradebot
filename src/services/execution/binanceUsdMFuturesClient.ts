@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { resolveBinanceEndpoints } from '../binanceEndpoints';
 import crypto from 'crypto';
 import {
     FuturesMarginType,
@@ -123,7 +124,7 @@ export class BinanceUsdMFuturesClient {
         this.recvWindow = options.recvWindow ?? 5000;
         this.now = options.now ?? Date.now;
 
-        const baseUrl = options.baseUrl ?? 'https://fapi.binance.com';
+        const baseUrl = options.baseUrl ?? resolveBinanceEndpoints().futuresRestBaseUrl;
         const timeout = options.timeoutMs ?? 10_000;
         this.transport = options.transport ?? this.createAxiosTransport(baseUrl, timeout);
     }

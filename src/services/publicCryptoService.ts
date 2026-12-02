@@ -2,6 +2,7 @@ import axios from 'axios';
 import * as fs from 'fs';
 import * as https from 'https';
 import { logger } from '../utils/logger';
+import { resolveBinanceEndpoints } from './binanceEndpoints';
 
 export class PublicCryptoService {
     private readonly BASE_URL: string;
@@ -9,8 +10,8 @@ export class PublicCryptoService {
     private readonly secureAgent?: https.Agent;
 
     constructor() {
-        const configuredBase = process.env.BINANCE_BASE_URL || 'https://api.binance.com';
-        this.BASE_URL = `${configuredBase.replace(/\/$/, '')}/api/v3`;
+        const configuredBase = resolveBinanceEndpoints().spotRestBaseUrl;
+        this.BASE_URL = `${configuredBase}/api/v3`;
 
         const caCertPath = process.env.BINANCE_CA_CERT_PATH || '';
         if (caCertPath) {

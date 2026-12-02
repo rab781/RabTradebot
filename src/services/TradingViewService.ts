@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { resolveBinanceEndpoints } from './binanceEndpoints';
 import * as https from 'https';
 import { DataFrame } from '../types/dataframe';
 import { logger } from '../utils/logger';
@@ -17,8 +18,8 @@ export class TradingViewService {
     
     constructor(config: TradingViewConfig) {
         this.config = config;
-        const configuredBase = process.env.BINANCE_BASE_URL || 'https://api.binance.com';
-        this.binanceKlinesUrl = `${configuredBase.replace(/\/$/, '')}/api/v3/klines`;
+        const configuredBase = resolveBinanceEndpoints().spotRestBaseUrl;
+        this.binanceKlinesUrl = `${configuredBase}/api/v3/klines`;
     }
 
     private shouldRetryInsecureTls(error: any): boolean {

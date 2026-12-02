@@ -1,4 +1,5 @@
 import axios, { AxiosError, AxiosInstance } from 'axios';
+import { resolveBinanceEndpoints } from '../binanceEndpoints';
 import crypto from 'crypto';
 import WebSocket from 'ws';
 
@@ -183,10 +184,11 @@ export class BinanceDataHealthChecker {
     constructor(options: BinanceDataHealthOptions = {}) {
         this.symbol = (options.symbol ?? process.env.BINANCE_DATA_SYMBOL ?? 'BTCUSDT').trim().toUpperCase();
         this.interval = options.interval ?? process.env.BINANCE_DATA_INTERVAL ?? '1m';
-        this.spotBaseUrl = (options.spotBaseUrl ?? process.env.BINANCE_BASE_URL ?? 'https://api.binance.com').replace(/\/$/, '');
-        this.futuresBaseUrl = (options.futuresBaseUrl ?? process.env.BINANCE_FUTURES_BASE_URL ?? 'https://fapi.binance.com').replace(/\/$/, '');
-        this.spotWsBaseUrl = (options.spotWsBaseUrl ?? process.env.BINANCE_SPOT_WS_BASE_URL ?? 'wss://stream.binance.com:9443').replace(/\/$/, '');
-        this.futuresWsBaseUrl = (options.futuresWsBaseUrl ?? process.env.BINANCE_FUTURES_WS_BASE_URL ?? 'wss://fstream.binance.com').replace(/\/$/, '');
+        const endpoints = resolveBinanceEndpoints();
+        this.spotBaseUrl = (options.spotBaseUrl ?? endpoints.spotRestBaseUrl).replace(/\/$/, '');
+        this.futuresBaseUrl = (options.futuresBaseUrl ?? endpoints.futuresRestBaseUrl).replace(/\/$/, '');
+        this.spotWsBaseUrl = (options.spotWsBaseUrl ?? endpoints.spotMarketWsBaseUrl).replace(/\/$/, '');
+        this.futuresWsBaseUrl = (options.futuresWsBaseUrl ?? endpoints.futuresWsBaseUrl).replace(/\/$/, '');
         this.timeoutMs = options.timeoutMs ?? 10_000;
         this.websocketTimeoutMs = options.websocketTimeoutMs ?? 15_000;
         this.apiKey = options.apiKey ?? process.env.BINANCE_API_KEY ?? '';

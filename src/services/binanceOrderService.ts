@@ -1,4 +1,5 @@
 import axios, { AxiosError, AxiosProxyConfig, AxiosRequestConfig, AxiosResponse } from 'axios';
+import { resolveBinanceEndpoints } from './binanceEndpoints';
 import crypto from 'crypto';
 import { rateLimiter, RateLimiterSnapshot } from './rateLimiter';
 import {
@@ -62,11 +63,7 @@ export class BinanceOrderService {
     private readonly rateLimiterTimeoutMs: number;
 
     constructor() {
-        const testnetEnabled = /^(1|true|yes)$/i.test(process.env.BINANCE_TESTNET || '');
-        const explicitBaseUrl = process.env.BINANCE_BASE_URL;
-        const testnetUrl = process.env.BINANCE_TESTNET_URL || 'https://testnet.binance.vision';
-
-        this.baseUrl = explicitBaseUrl || (testnetEnabled ? testnetUrl : 'https://api.binance.com');
+        this.baseUrl = resolveBinanceEndpoints().spotRestBaseUrl;
         this.apiKey = process.env.BINANCE_API_KEY || '';
         this.apiSecret = process.env.BINANCE_API_SECRET || '';
         this.timeoutMs = parseInt(process.env.BINANCE_ORDER_TIMEOUT_MS || '12000', 10);

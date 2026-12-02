@@ -1,4 +1,5 @@
 import axios, { AxiosProxyConfig } from 'axios';
+import { resolveBinanceEndpoints } from './binanceEndpoints';
 import crypto from 'crypto';
 import fs from 'fs';
 import https from 'https';
@@ -57,7 +58,7 @@ export class BinanceService {
     private readonly proxyConfig?: AxiosProxyConfig;
 
     constructor() {
-        this.BASE_URL = process.env.BINANCE_BASE_URL || 'https://api.binance.com';
+        this.BASE_URL = resolveBinanceEndpoints().spotRestBaseUrl;
         this.apiKey = process.env.BINANCE_API_KEY || '';
         this.apiSecret = process.env.BINANCE_API_SECRET || '';
 
