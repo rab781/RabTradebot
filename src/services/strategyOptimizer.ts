@@ -22,6 +22,22 @@ export interface OptimizationSpace {
     };
 }
 
+/**
+ * F5-2: picks the parameter set with the highest mean score across windows.
+ * Candidates with no scores are ignored; ties keep the earlier candidate.
+ */
+export function selectStableParams(
+    candidates: Array<{ params: Record<string, any>; scores: number[] }>
+): Record<string, any> | null {
+    let best: { params: Record<string, any>; mean: number } | null = null;
+    for (const c of candidates) {
+        if (c.scores.length === 0) continue;
+        const mean = c.scores.reduce((sum, s) => sum + s, 0) / c.scores.length;
+        if (!best || mean > best.mean) best = { params: c.params, mean };
+    }
+    return best ? best.params : null;
+}
+
 export interface WFOWindowResult {
     window: number;
     inSampleScore: number;
@@ -442,6 +458,7 @@ ${Object.entries(parameterImportance)
         const windows: WFOWindowResult[] = [];
         const windowSize = Math.floor(this.data.length / numWindows);
         const allBestParams: Array<{ params: Record<string, any>; oos: number }> = [];
+        const oosSlices: OHLCVCandle[][] = [];
 
         for (let w = 0; w < numWindows; w++) {
             const windowStart = w * windowSize;
@@ -475,29 +492,13 @@ ${Object.entries(parameterImportance)
             const isScore = bestInSampleResult.score;
 
             // Validate best params on out-of-sample data
-            const outOfSampleOptimizer = new StrategyOptimizer(
-                this.strategy,
-                outOfSampleData,
-                this.config,
-                this.optimizationSpace
+            const { score: oosScore, result: oosBacktest } = await this.backtestParams(
+                bestInSampleResult.params,
+                outOfSampleData
             );
-            const modifiedStrategy = outOfSampleOptimizer.applyParameters(bestInSampleResult.params);
-            const backtestEngine = new BacktestEngine(modifiedStrategy, {
-                strategy: modifiedStrategy.name,
-                timerange: this.config.timerange,
-                timeframe: this.config.timeframe,
-                maxOpenTrades: (modifiedStrategy as any).maxOpenTrades || 3,
-                stakeAmount: typeof (modifiedStrategy as any).stakeAmount === 'number' ? (modifiedStrategy as any).stakeAmount : 100,
-                startingBalance: 1000,
-                feeOpen: 0.001,
-                feeClose: 0.001,
-                enableProtections: false,
-                dryRunWallet: 1000
-            });
-            const oosBacktest = await backtestEngine.runBacktest(outOfSampleData);
-            const oosScore = this.calculateScore(oosBacktest);
             // F5-3: tag the out-of-sample result with its window number.
             oosBacktest.tags = [`wfo_window_${w + 1}`];
+            oosSlices.push(outOfSampleData);
 
             const stabilityRatio = isScore !== 0 ? oosScore / isScore : 0;
             const windowResult: WFOWindowResult = {
@@ -521,20 +522,51 @@ ${Object.entries(parameterImportance)
             throw new Error('No valid windows for Walk-Forward Optimization');
         }
 
-        // Find most stable parameters
-        const bestStableWindow = windows.reduce((prev, current) =>
-            current.stabilityRatio > prev.stabilityRatio ? current : prev
-        );
+        // F5-2: every window's best parameters are scored on every window's out-of-sample
+        // data. The set with the best mean score wins, so no single window decides.
+        const candidates: Array<{ params: Record<string, any>; scores: number[] }> = [];
+        for (const window of windows) {
+            const scores: number[] = [];
+            for (const slice of oosSlices) {
+                const { score } = await this.backtestParams(window.bestParams, slice);
+                scores.push(score);
+            }
+            candidates.push({ params: window.bestParams, scores });
+        }
+        const bestStableParams = selectStableParams(candidates) ?? windows[0].bestParams;
 
         const avgStabilityRatio = windows.reduce((sum, w) => sum + w.stabilityRatio, 0) / windows.length;
-        const summary = this.formatWFOSummary({ windows, bestStableParams: bestStableWindow.bestParams, avgStabilityRatio, summary: '' });
+        const summary = this.formatWFOSummary({ windows, bestStableParams, avgStabilityRatio, summary: '' });
 
         return {
             windows,
-            bestStableParams: bestStableWindow.bestParams,
+            bestStableParams,
             avgStabilityRatio,
             summary
         };
+    }
+
+    /** Runs one backtest with the given parameters on the given candles. */
+    private async backtestParams(
+        params: Record<string, any>,
+        data: OHLCVCandle[]
+    ): Promise<{ score: number; result: BacktestResult }> {
+        const optimizer = new StrategyOptimizer(this.strategy, data, this.config, this.optimizationSpace);
+        const modifiedStrategy = optimizer.applyParameters(params);
+        const backtestEngine = new BacktestEngine(modifiedStrategy, {
+            strategy: modifiedStrategy.name,
+            timerange: this.config.timerange,
+            timeframe: this.config.timeframe,
+            maxOpenTrades: (modifiedStrategy as any).maxOpenTrades || 3,
+            stakeAmount: typeof (modifiedStrategy as any).stakeAmount === 'number' ? (modifiedStrategy as any).stakeAmount : 100,
+            startingBalance: 1000,
+            feeOpen: 0.001,
+            feeClose: 0.001,
+            enableProtections: false,
+            dryRunWallet: 1000
+        });
+        const result = await backtestEngine.runBacktest(data);
+        return { score: this.calculateScore(result), result };
     }
 
     private formatWFOSummary(result: WFOResult): string {

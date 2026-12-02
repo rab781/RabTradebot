@@ -48,6 +48,9 @@ interface SupportResistance {
     type: 'support' | 'resistance';
 }
 
+/** F9-2: below this many candles the chart is drawn grey with an "Insufficient Data" watermark. */
+export const MIN_CHART_CANDLES = 30;
+
 export class ImageChartService {
     private chartJSNodeCanvas: ChartJSNodeCanvas;
     private config: ImageChartConfig;
@@ -311,6 +314,7 @@ export class ImageChartService {
         data: CandleData[]
     ): Promise<{ buffer: Buffer; patterns: DetectedPattern[]; srLevels: SupportResistance[] }> {
         const limitedData = data.slice(-60);
+        const insufficient = limitedData.length < MIN_CHART_CANDLES;
         const swingPoints = this.calculateSwingPoints(limitedData);
         const patterns = this.detectPatterns(limitedData, swingPoints);
         const srLevels = this.calculateSupportResistance(limitedData, swingPoints);
@@ -360,7 +364,7 @@ export class ImageChartService {
                     const lowY = yScale.getPixelForValue(candle.l);
 
                     const isBullish = candle.c >= candle.o;
-                    const color = isBullish ? '#0ecb81' : '#f6465d';
+                    const color = insufficient ? '#7a7a7a' : isBullish ? '#0ecb81' : '#f6465d';
 
                     ctx.strokeStyle = color;
                     ctx.lineWidth = 1;
@@ -375,6 +379,22 @@ export class ImageChartService {
                     ctx.fillRect(x - barWidth / 2, bodyTop, barWidth, bodyHeight);
                 });
 
+                ctx.restore();
+            }
+        };
+
+        // F9-2: watermark so a short history is never mistaken for a real analysis.
+        const insufficientWatermarkPlugin: Plugin = {
+            id: 'insufficientWatermark',
+            afterDraw: (chart) => {
+                if (!insufficient) return;
+                const ctx = chart.ctx;
+                ctx.save();
+                ctx.font = 'bold 56px Arial';
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.15)';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('Insufficient Data', chart.width / 2, chart.height / 2);
                 ctx.restore();
             }
         };
@@ -573,7 +593,7 @@ export class ImageChartService {
                     }
                 }
             },
-            plugins: [srPlugin, candlestickPlugin, patternPlugin, swingLabelPlugin]
+            plugins: [srPlugin, candlestickPlugin, patternPlugin, swingLabelPlugin, insufficientWatermarkPlugin]
         };
 
         try {

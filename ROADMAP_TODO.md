@@ -462,7 +462,7 @@
   - `numWindows`: jumlah window WFO (misal: 5)
   - Setiap window: optimasi → validasi → catat degradasi performa
 
-- [ ] **[F5-2]** Pilih parameter yang "paling stabil" antar window, bukan yang terbaik di satu window — _Sebagian: rasio OOS/IS sudah ada, tetapi yang dipilih hanya window dengan rasio tertinggi, belum parameter yang stabil lintas window._
+- [x] **[F5-2]** Pilih parameter yang "paling stabil" antar window, bukan yang terbaik di satu window _(Selesai 2026-12-02: parameter terbaik tiap window dijalankan di data out-of-sample semua window; yang dipilih adalah rata-rata skor tertinggi. Biayanya window² backtest, yaitu 25 untuk 5 window.)_
   - Metrik stabilitas: `outOfSampleScore / inSampleScore` (mendekati 1.0 = tidak overfit)
 
 - [x] **[F5-3]** Simpan hasil WFO per window ke `BacktestResult` dengan tag `wfo_window_N` — _Selesai: field `tags` di `BacktestResult`, diisi oleh `walkForwardOptimize`._
@@ -962,7 +962,8 @@
 > - ✅ Selesai (2026-12-02): F9-3 (limit default per timeframe; limit dari caller tetap dihormati), F9-4 (akar masalah: Yahoo `range=1d` hanya mengembalikan 1 candle; sekarang `range=1y`, dan provider dengan kurang dari 30 candle dilewati).
 > - 🟡 Sebagian (2026-12-02): F9-2 (`assertEnoughCandles` 30 candle di `findSupportResistance`; watermark "Insufficient Data" di chart belum ada).
 > - ✅ Selesai (2026-12-02, sesi lanjutan): F9-5 (timeout 5 detik per provider, satu percobaan), F9-6 (provider terakhir yang berhasil dicoba dulu per `symbol|interval`, TTL 30 menit), F9-15 (`/clearcache [SYMBOL]`, admin only).
-> - 🟡 Sebagian (sesi lanjutan): F9-8 (Binance sekarang pertama; CoinGecko belum ditambahkan), F9-12 (ticker 24hr di-cache 60 detik; recent trades belum), F9-14 (candle sudah lewat cache di `findSupportResistance`; `analyzeMultipleTimeframes` masih memanggil Binance langsung).
+> - ✅ Selesai (2026-12-02, sesi berikutnya): F9-2 (watermark), F9-8 (CoinGecko 4h), F5-2 (parameter stabil lintas window).
+> - 🟡 Sebagian (sesi lanjutan): F9-12 (ticker 24hr di-cache 60 detik; recent trades belum), F9-14 (candle sudah lewat cache di `findSupportResistance`; `analyzeMultipleTimeframes` masih memanggil Binance langsung).
 > - ✅ Selesai (sesi lanjutan): F9-17 dan F9-18 (`formatAnalysisSummary` di `simpleComprehensiveAnalyzer.ts`).
 > - 🟡 Sebagian: F9-16 (prefix log konsisten; helper `svcLine()` dan pemakaian di `PublicCryptoService`; service lain belum).
 > - Test baru: `tests/fase9-provider-routing.test.ts`, `tests/fase9-analysis-summary.test.ts`.
@@ -1000,7 +1001,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
   - Fix: validasi bahwa `params.limit` terbaca di Axios request (log actual URL yang dikirim)
   - Tambah assertion: jika `response.data.length < limit * 0.8` → log warning dengan detail
 
-- [ ] **[F9-2]** Implementasi minimum candle threshold per timeframe — _Sebagian: threshold 30 dan pesan error ada; watermark chart belum._
+- [x] **[F9-2]** Implementasi minimum candle threshold per timeframe _(Selesai 2026-12-02: chart dengan kurang dari 30 candle digambar abu-abu dengan watermark "Insufficient Data".)_
   - File: `src/services/advancedAnalyzer.ts` → method `findSupportResistance()`
   - Jika candles < 30 → throw error deskriptif: `"Insufficient data: only X candles available, minimum 30 required"`
   - Caller (chart generator) warna abu-abu chart dengan watermark `"Insufficient Data"` alih-alih chart kosong
@@ -1040,7 +1041,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
   - Jika provider dalam state `OPEN` → skip langsung, jangan buang waktu dengan request
   - Tambah metric: total failures, last failure time, circuit state ke output `/healthcheck`
 
-- [ ] **[F9-8]** Ganti Yahoo Finance dengan Binance Public API sebagai provider PERTAMA — _Sebagian: Binance sudah pertama; CoinGecko belum ditambahkan._
+- [x] **[F9-8]** Ganti Yahoo Finance dengan Binance Public API sebagai provider PERTAMA _(Selesai 2026-12-02: urutan Binance → CoinGecko → Yahoo → Alpha Vantage → CryptoCompare. CoinGecko hanya melayani `4h` (OHLC gratis hanya menghasilkan candle 4 jam dengan `days=30`), tanpa volume (diisi 0), dan hanya untuk aset yang ada di `COINGECKO_IDS`. Diverifikasi live: 180 baris untuk BTC.)_
   - File: `src/services/TradingViewService.ts`
   - Urutan baru: `PublicCryptoService (Binance)` → `CoinGecko API` → `Yahoo Finance` → `Alpha Vantage`
   - Binance public API tidak butuh API key dan coverage crypto-nya sempurna

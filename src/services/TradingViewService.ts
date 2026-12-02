@@ -58,6 +58,40 @@ export function orderProviders<T extends { name: string }>(
     return [first, ...providers.filter((p) => p !== first)];
 }
 
+/**
+ * F9-8: CoinGecko coin ids for the base assets this bot trades. Unknown bases are
+ * skipped by the provider rather than guessed.
+ */
+export const COINGECKO_IDS: Record<string, string> = {
+    BTC: 'bitcoin',
+    ETH: 'ethereum',
+    BNB: 'binancecoin',
+    XRP: 'ripple',
+    SOL: 'solana',
+    ADA: 'cardano',
+    DOGE: 'dogecoin',
+    LINK: 'chainlink',
+    LTC: 'litecoin',
+    DOT: 'polkadot',
+    AVAX: 'avalanche-2',
+    MATIC: 'matic-network',
+    TRX: 'tron',
+    ATOM: 'cosmos',
+    UNI: 'uniswap',
+    NEAR: 'near',
+};
+
+export function coingeckoIdFor(symbol: string): string | null {
+    const base = symbol.toUpperCase().replace(/USDT$|USD$/, '');
+    return COINGECKO_IDS[base] ?? null;
+}
+
+/**
+ * F9-8: CoinGecko's free OHLC endpoint picks its candle size from `days`:
+ * 30 days returns 4-hour candles. No other interval maps cleanly, so only 4h is served.
+ */
+export const COINGECKO_INTERVAL_DAYS: Record<string, number> = { '4h': 30 };
+
 export interface TradingViewConfig {
     theme: 'light' | 'dark';
     interval: string;
@@ -150,12 +184,13 @@ export class TradingViewService {
 
     /**
      * Get free financial data from multiple sources
-        * Fallback chain: Yahoo Finance -> Alpha Vantage -> Binance -> CryptoCompare
+        * Fallback chain: Binance -> CoinGecko (4h only) -> Yahoo Finance -> Alpha Vantage -> CryptoCompare
      */
     async getMarketData(symbol: string, interval: string = '5m'): Promise<DataFrame | null> {
         const providers: Array<{ name: string; fetch: () => Promise<DataFrame> }> = [
             // F9-8: Binance public data first (no key, full coverage for crypto pairs).
             { name: 'binance', fetch: () => this.getBinanceData(symbol, interval) },
+            { name: 'coingecko', fetch: () => this.getCoinGeckoData(symbol, interval) },
             { name: 'yahoo', fetch: () => this.getYahooFinanceData(symbol, interval) },
             { name: 'alphavantage', fetch: () => this.getAlphaVantageData(symbol, interval) },
             { name: 'cryptocompare', fetch: () => this.getCryptoCompareData(symbol, interval) },
@@ -290,6 +325,33 @@ export class TradingViewService {
             low: rows.map((d: any) => Number(d.low || 0)),
             close: rows.map((d: any) => Number(d.close || 0)),
             volume: rows.map((d: any) => Number(d.volumeto || d.volumefrom || 0)),
+        };
+    }
+
+    /**
+     * F9-8: CoinGecko OHLC (no key). The endpoint has no volume, so volume is zero.
+     * Serves only intervals in COINGECKO_INTERVAL_DAYS; others throw and fall through.
+     */
+    private async getCoinGeckoData(symbol: string, interval: string): Promise<DataFrame> {
+        const days = COINGECKO_INTERVAL_DAYS[interval];
+        if (!days) throw new Error(`CoinGecko OHLC does not serve interval ${interval}`);
+        const coinId = coingeckoIdFor(symbol);
+        if (!coinId) throw new Error(`no CoinGecko id for ${symbol}`);
+
+        const response = await this.getWithTlsFallback(
+            `https://api.coingecko.com/api/v3/coins/${coinId}/ohlc`,
+            { params: { vs_currency: 'usd', days }, timeout: PROVIDER_TIMEOUT_MS }
+        );
+
+        const rows: number[][] = Array.isArray(response?.data) ? response.data : [];
+        const valid = rows.filter((r) => Array.isArray(r) && r.length >= 5);
+        return {
+            date: valid.map((r) => new Date(r[0])),
+            open: valid.map((r) => Number(r[1])),
+            high: valid.map((r) => Number(r[2])),
+            low: valid.map((r) => Number(r[3])),
+            close: valid.map((r) => Number(r[4])),
+            volume: valid.map(() => 0),
         };
     }
 
