@@ -28,6 +28,36 @@ export function yahooRangeForInterval(interval: string): string {
  */
 export const MIN_PROVIDER_CANDLES = 30;
 
+/** F9-5: hard cap on one provider attempt. */
+export const PROVIDER_TIMEOUT_MS = 5000;
+
+/** F9-6: a remembered provider is tried first only for this long. */
+export const PROVIDER_PREFERENCE_TTL_MS = 30 * 60 * 1000;
+
+export function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Moves a recently successful provider to the front. A stale or unknown
+ * preference keeps the default order.
+ */
+export function orderProviders<T extends { name: string }>(
+    providers: T[],
+    preferred: { name: string; at: number } | undefined,
+    now: number,
+    ttlMs: number = PROVIDER_PREFERENCE_TTL_MS
+): T[] {
+    if (!preferred || now - preferred.at >= ttlMs) return providers;
+    const first = providers.find((p) => p.name === preferred.name);
+    if (!first) return providers;
+    return [first, ...providers.filter((p) => p !== first)];
+}
+
 export interface TradingViewConfig {
     theme: 'light' | 'dark';
     interval: string;
@@ -39,6 +69,8 @@ export class TradingViewService {
     private config: TradingViewConfig;
     /** F9-7: skip providers that keep failing instead of retrying them on every call. */
     private readonly providerBreaker = new ProviderCircuitBreaker();
+    /** F9-6: last provider that succeeded per `symbol|interval`. */
+    private readonly lastSuccessful = new Map<string, { name: string; at: number }>();
     private insecureAgent = new https.Agent({ rejectUnauthorized: false });
     private readonly binanceKlinesUrl: string;
     
@@ -118,13 +150,17 @@ export class TradingViewService {
      */
     async getMarketData(symbol: string, interval: string = '5m'): Promise<DataFrame | null> {
         const providers: Array<{ name: string; fetch: () => Promise<DataFrame> }> = [
+            // F9-8: Binance public data first (no key, full coverage for crypto pairs).
+            { name: 'binance', fetch: () => this.getBinanceData(symbol, interval) },
             { name: 'yahoo', fetch: () => this.getYahooFinanceData(symbol, interval) },
             { name: 'alphavantage', fetch: () => this.getAlphaVantageData(symbol, interval) },
-            { name: 'binance', fetch: () => this.getBinanceData(symbol, interval) },
             { name: 'cryptocompare', fetch: () => this.getCryptoCompareData(symbol, interval) },
         ];
+        const key = `${symbol}|${interval}`;
+        // F9-6: start with the provider that last succeeded for this symbol and interval.
+        const ordered = orderProviders(providers, this.lastSuccessful.get(key), Date.now());
 
-        for (const provider of providers) {
+        for (const provider of ordered) {
             // F9-7: an open circuit is skipped without a network call.
             if (!this.providerBreaker.canRequest(provider.name)) {
                 logger.info(`[Provider] ${provider.name} skipped: circuit OPEN`);
@@ -133,12 +169,14 @@ export class TradingViewService {
 
             const startedAt = Date.now();
             try {
-                const frame = await provider.fetch();
+                // F9-5: each provider gets one attempt, capped at PROVIDER_TIMEOUT_MS.
+                const frame = await withTimeout(provider.fetch(), PROVIDER_TIMEOUT_MS, provider.name);
                 const candleCount = frame?.close?.length ?? 0;
                 if (candleCount < MIN_PROVIDER_CANDLES) {
                     throw new Error(`only ${candleCount} candles returned, minimum ${MIN_PROVIDER_CANDLES}`);
                 }
                 this.providerBreaker.recordSuccess(provider.name);
+                this.lastSuccessful.set(key, { name: provider.name, at: Date.now() });
                 return frame;
             } catch (error: any) {
                 this.providerBreaker.recordFailure(provider.name);

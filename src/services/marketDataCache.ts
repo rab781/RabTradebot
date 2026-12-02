@@ -42,6 +42,18 @@ export class TtlCache<T> {
         return this.store.delete(key) ? 1 : 0;
     }
 
+    /** Remove every key that matches the predicate. Returns entries removed. */
+    clearMatching(predicate: (key: string) => boolean): number {
+        let removed = 0;
+        for (const key of Array.from(this.store.keys())) {
+            if (predicate(key)) {
+                this.store.delete(key);
+                removed += 1;
+            }
+        }
+        return removed;
+    }
+
     stats(): CacheStats {
         const lookups = this.hits + this.misses;
         return {

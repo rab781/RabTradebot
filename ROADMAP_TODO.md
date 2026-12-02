@@ -956,11 +956,15 @@
 >
 > **Status (2026-12-02): sebagian.**
 > - ✅ Selesai: F9-9 (batas waktu AI 30 detik, status DONE/TIMEOUT/ERROR), F9-11 (`aiStatus` dan `sentimentSource` di hasil; fallback keyword tetap mengisi sentimen).
-> - 🟡 Sebagian: F9-1 (peringatan saat candle kurang dari 80% limit; akar masalah 56/100 belum diinvestigasi), F9-5 (log per provider dan satu percobaan per provider; batas timeout 5 detik belum ada), F9-7 (circuit breaker di `TradingViewService` dan `getProviderCircuitStatus()`; belum tampil di `/healthcheck`), F9-10 (log timing AI; belum disimpan ke DB), F9-12 dan F9-13 (cache TTL hanya untuk candlestick; ticker dan recent trades belum; hit rate belum tampil di `/healthcheck`).
+> - 🟡 Sebagian: F9-1 (peringatan saat candle kurang dari 80% limit; akar masalah 56/100 belum diinvestigasi), F9-7 (circuit breaker di `TradingViewService` dan `getProviderCircuitStatus()`; belum tampil di `/healthcheck`), F9-10 (log timing AI; belum disimpan ke DB), F9-12 dan F9-13 (cache TTL hanya untuk candlestick; ticker dan recent trades belum; hit rate belum tampil di `/healthcheck`).
 > - 🧭 Keputusan data (2026-12-02): data publik (candle, ticker, depth, stream) selalu dari mainnet, sedangkan order dan akun privat tetap di testnet. Alasannya: candle testnet hanya 5 dari 100 untuk BTCUSDT 1h. `api.binance.com` memberi 403 ke IP server ini, jadi data publik memakai `data-api.binance.vision`.
 > - ✅ Selesai (2026-12-02): F9-3 (limit default per timeframe; limit dari caller tetap dihormati), F9-4 (akar masalah: Yahoo `range=1d` hanya mengembalikan 1 candle; sekarang `range=1y`, dan provider dengan kurang dari 30 candle dilewati).
 > - 🟡 Sebagian (2026-12-02): F9-2 (`assertEnoughCandles` 30 candle di `findSupportResistance`; watermark "Insufficient Data" di chart belum ada).
-> - ⏳ Belum: F9-6, F9-8, F9-14, F9-15, F9-16 sampai F9-18.
+> - ✅ Selesai (2026-12-02, sesi lanjutan): F9-5 (timeout 5 detik per provider, satu percobaan), F9-6 (provider terakhir yang berhasil dicoba dulu per `symbol|interval`, TTL 30 menit), F9-15 (`/clearcache [SYMBOL]`, admin only).
+> - 🟡 Sebagian (sesi lanjutan): F9-8 (Binance sekarang pertama; CoinGecko belum ditambahkan), F9-12 (ticker 24hr di-cache 60 detik; recent trades belum), F9-14 (candle sudah lewat cache di `findSupportResistance`; `analyzeMultipleTimeframes` masih memanggil Binance langsung).
+> - ✅ Selesai (sesi lanjutan): F9-17 dan F9-18 (`formatAnalysisSummary` di `simpleComprehensiveAnalyzer.ts`).
+> - ⏳ Belum: F9-16 (prefix log konsisten di semua service; perubahan lintas banyak file).
+> - Test baru: `tests/fase9-provider-routing.test.ts`, `tests/fase9-analysis-summary.test.ts`.
 > - Test baru: `tests/fase9-timeframe-quality.test.ts` (F9-2, F9-3, F9-4). Chart 1d live belum dicek ulang.
 > - Test: `tests/fase9-hardening.test.ts` (13 test).
 
@@ -1016,13 +1020,13 @@ Alpha Vantage failed, trying Binance...                              ← provide
 
 ### 9.2 Fix: External Data Provider Fallback Chain
 
-- [ ] **[F9-5]** Audit & perbaiki fallback chain Yahoo Finance → Alpha Vantage → Binance
+- [x] **[F9-5]** Audit & perbaiki fallback chain Yahoo Finance → Alpha Vantage → Binance
   - File: `src/services/TradingViewService.ts` (atau file yang memanggilnya)
   - Masalah: retry terjadi 4x untuk 3 symbol berbeda — seharusnya per symbol hanya 1 pass, bukan retry loop pada seluruh pipeline
   - Fix: setiap provider harus wrap dalam `try/catch` terpisah dengan timeout eksplisit (≤ 5 detik)
   - Tambah log: `[Provider] ${providerName} failed in ${ms}ms: ${error.message}` agar diagnosis lebih cepat
 
-- [ ] **[F9-6]** Tambah per-symbol provider caching (cache mana provider yang berhasil terakhir)
+- [x] **[F9-6]** Tambah per-symbol provider caching (cache mana provider yang berhasil terakhir)
   - File: `src/services/TradingViewService.ts` atau buat `src/services/providerRouter.ts` baru
   - Simpan mapping `symbol → lastSuccessfulProvider` di memory (Map<string, string>)
   - Saat request baru masuk untuk symbol yang sama → coba provider terakhir yang berhasil PERTAMA
@@ -1035,7 +1039,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
   - Jika provider dalam state `OPEN` → skip langsung, jangan buang waktu dengan request
   - Tambah metric: total failures, last failure time, circuit state ke output `/healthcheck`
 
-- [ ] **[F9-8]** Ganti Yahoo Finance dengan Binance Public API sebagai provider PERTAMA
+- [ ] **[F9-8]** Ganti Yahoo Finance dengan Binance Public API sebagai provider PERTAMA — _Sebagian: Binance sudah pertama; CoinGecko belum ditambahkan._
   - File: `src/services/TradingViewService.ts`
   - Urutan baru: `PublicCryptoService (Binance)` → `CoinGecko API` → `Yahoo Finance` → `Alpha Vantage`
   - Binance public API tidak butuh API key dan coverage crypto-nya sempurna
@@ -1088,11 +1092,11 @@ Alpha Vantage failed, trying Binance...                              ← provide
   - Setelah fetch sukses → simpan ke cache + log `[Cache SET]`
   - Kalkulasi hit rate per session: tampilkan di `/healthcheck` sebagai `cache_hit_rate: X%`
 
-- [ ] **[F9-14]** Integrasikan cache ke `advancedAnalyzer.ts`
+- [ ] **[F9-14]** Integrasikan cache ke `advancedAnalyzer.ts` — _Sebagian: candle lewat cache; `analyzeMultipleTimeframes` masih memanggil Binance langsung._
   - Semua call ke `getCandlestickData()` dan `get24hrTicker()` harus melalui cache
   - Hindari redundant fetch untuk symbol yang sama dalam satu analisis run
 
-- [ ] **[F9-15]** Tambah cache invalidation endpoint (untuk testing dan debug)
+- [x] **[F9-15]** Tambah cache invalidation endpoint (untuk testing dan debug)
   - Command Telegram: `/clearcache [symbol?]` — admin only
   - Jika symbol disertakan → invalidate hanya cache untuk symbol tersebut
   - Jika tidak disertakan → flush semua cache
@@ -1108,7 +1112,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
   - Contoh: `[SVC:PublicCrypto] [FETCH] XRPUSDT klines 4h limit=100 → 56 candles in 320ms`
   - Log wajib include: symbol, action, result count, latency ms
 
-- [ ] **[F9-17]** Tambah summary log di akhir setiap analisis run
+- [x] **[F9-17]** Tambah summary log di akhir setiap analisis run — _Selesai: `[ANALYZE:DONE]` dengan jumlah S/R dan total waktu. Field berita, AI, dan cache belum ada di log ini._
   - File: `src/services/simpleComprehensiveAnalyzer.ts`
   - Format:
     ```
@@ -1120,7 +1124,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
     ```
   - Ini membuat diagnosis masalah jauh lebih mudah tanpa buka setiap log line
 
-- [ ] **[F9-18]** Tambah timing breakdown per komponen di log
+- [x] **[F9-18]** Tambah timing breakdown per komponen di log — _Selesai untuk candle, S/R, volume, dan timeframe. Chart dan berita belum ikut diukur._
   - Ukur dan log waktu yang dihabiskan tiap bagian:
     - Fetch candles: `XXms`
     - S/R detection: `XXms`

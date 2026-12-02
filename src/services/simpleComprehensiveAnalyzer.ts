@@ -54,6 +54,27 @@ export interface SimpleAnalysisResult {
     };
 }
 
+/**
+ * F9-17 / F9-18: one summary line per analysis run, with per-component timings.
+ * Pure so it can be tested without network access.
+ */
+export function formatAnalysisSummary(input: {
+    symbol: string;
+    totalMs: number;
+    timingsMs: Record<string, number>;
+    supports: number;
+    resistances: number;
+}): string {
+    const components = Object.entries(input.timingsMs)
+        .map(([name, ms]) => `${name}=${ms}ms`)
+        .join(' ');
+    return [
+        `[ANALYZE:DONE] symbol=${input.symbol} total_time=${input.totalMs}ms`,
+        `  sr_supports=${input.supports} sr_resistances=${input.resistances}`,
+        `  timing ${components}`,
+    ].join('\n');
+}
+
 export class SimpleComprehensiveAnalyzer {
     private tradingViewService: TradingViewService;
     private advancedAnalyzer: AdvancedAnalyzer;
@@ -73,6 +94,16 @@ export class SimpleComprehensiveAnalyzer {
     async analyzeComprehensive(symbol: string): Promise<SimpleAnalysisResult> {
         logger.info(`🔍 Starting comprehensive analysis for ${symbol}...`);
 
+        const startedAt = Date.now();
+        // F9-18: each component's wall time, reported in the summary log.
+        const timingsMs: Record<string, number> = {};
+        const timed = <T>(label: string, work: Promise<T>): Promise<T> => {
+            const componentStart = Date.now();
+            return work.finally(() => {
+                timingsMs[label] = Date.now() - componentStart;
+            });
+        };
+
         try {
             // ⚡ Bolt Optimization: Parallelize independent data-fetching calls
             // This prevents sequential waterfall requests and significantly reduces cumulative network latency.
@@ -83,11 +114,11 @@ export class SimpleComprehensiveAnalyzer {
                 marketData1h,
                 timeframes
             ] = await Promise.all([
-                this.tradingViewService.getMarketData(symbol, '5m'),
-                this.advancedAnalyzer.findSupportResistance(symbol),
-                this.advancedAnalyzer.analyzeVolume(symbol),
-                this.tradingViewService.getMarketData(symbol, '1h'),
-                this.getMultiTimeframeAnalysis(symbol)
+                timed('candles_5m', this.tradingViewService.getMarketData(symbol, '5m')),
+                timed('support_resistance', this.advancedAnalyzer.findSupportResistance(symbol)),
+                timed('volume', this.advancedAnalyzer.analyzeVolume(symbol)),
+                timed('candles_1h', this.tradingViewService.getMarketData(symbol, '1h')),
+                timed('timeframes', this.getMultiTimeframeAnalysis(symbol))
             ]);
 
             const marketData = marketDataRaw || (await this.createSyntheticMarketData(symbol));
@@ -167,6 +198,16 @@ export class SimpleComprehensiveAnalyzer {
                 currentPrice,
                 adxValue,
                 atrValue
+            );
+
+            logger.info(
+                formatAnalysisSummary({
+                    symbol,
+                    totalMs: Date.now() - startedAt,
+                    timingsMs,
+                    supports: srLevels.supports?.length ?? 0,
+                    resistances: srLevels.resistances?.length ?? 0,
+                })
             );
 
             return {

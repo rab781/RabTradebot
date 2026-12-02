@@ -15,6 +15,8 @@ export const ADAPTIVE_CANDLE_LIMITS: Record<string, number> = {
     '1d': 365,
 };
 
+export const TICKER_TTL_MS = 60 * 1000;
+
 /** Binance refuses requests above this many klines. */
 export const BINANCE_MAX_KLINES = 1000;
 
@@ -32,6 +34,8 @@ export class PublicCryptoService {
     private readonly BASE_URL: string;
     /** F9-12: candles are cached per symbol/interval/limit with a per-interval TTL. */
     private readonly candleCache = new TtlCache<any[]>();
+    /** F9-12: 24hr tickers are cached for TICKER_TTL_MS. */
+    private readonly tickerCache = new TtlCache<any>();
     private readonly insecureAgent = new https.Agent({ rejectUnauthorized: false });
     private readonly secureAgent?: https.Agent;
 
@@ -139,16 +143,33 @@ export class PublicCryptoService {
         }
     }
 
+    /** F9-15: drop cached candles and tickers for one symbol, or for all symbols when none is given. */
+    clearCaches(symbol?: string): number {
+        const prefix = symbol ? `${symbol.toUpperCase()}|` : '';
+        const candles = this.candleCache.clearMatching((key) => key.startsWith(prefix));
+        const tickers = this.tickerCache.clearMatching((key) => key.startsWith(prefix));
+        return candles + tickers;
+    }
+
     async get24hrTicker(symbol: string): Promise<any> {
+        const cacheKey = `${symbol}|ticker`;
+        const cached = this.tickerCache.get(cacheKey);
+        if (cached) {
+            logger.info(`[Cache HIT] ${cacheKey}`);
+            return cached;
+        }
+
         try {
             logger.info(`[PublicCryptoService] Fetching 24hr ticker for ${symbol}`);
-            
+
             const response = await this.getWithTlsFallback(`${this.BASE_URL}/ticker/24hr`, {
                 params: { symbol },
                 timeout: 10000
             });
 
             logger.info(`[PublicCryptoService] Successfully fetched ticker for ${symbol}`);
+            // F9-12: tickers change quickly, so they live for one minute.
+            this.tickerCache.set(cacheKey, response.data, TICKER_TTL_MS);
             return response.data;
         } catch (error: any) {
             logger.error({ err: error.message }, `[PublicCryptoService] Error fetching ticker for ${symbol}:`);

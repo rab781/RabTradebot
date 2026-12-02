@@ -3211,6 +3211,24 @@ bot.command('apistatus', async (ctx) => {
   return;
 });
 
+// F9-15: /clearcache [SYMBOL] — admin only. Drops cached candles and tickers.
+bot.command('clearcache', async (ctx) => {
+  try {
+    const adminChat = process.env.ADMIN_CHAT_ID;
+    const requesterChat = String(ctx.chat?.id || '');
+    if (!adminChat || requesterChat !== adminChat) {
+      return ctx.reply('❌ Unauthorized. Command ini khusus admin.');
+    }
+
+    const symbol = ctx.message.text.split(' ')[1]?.trim().toUpperCase() || undefined;
+    const removed = publicCryptoService.clearCaches(symbol);
+    return ctx.reply(`Cache cleared: ${removed} entries removed${symbol ? ` for ${symbol}` : ''}`);
+  } catch (error) {
+    logger.error({ err: error }, '[Bot] /clearcache failed');
+    return ctx.reply('❌ Failed to clear cache.');
+  }
+});
+
 bot.command('healthcheck', async (ctx) => {
   try {
     const loadingMsg = await ctx.reply('🔄 Running full health check...');

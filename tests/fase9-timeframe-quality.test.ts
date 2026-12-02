@@ -57,9 +57,9 @@ describe('F9-4 timeframe 1d data quality', () => {
             symbol: 'BTCUSDT',
             containerId: 'c',
         });
-        jest.spyOn(service as any, 'getYahooFinanceData').mockResolvedValue(frame(1));
+        jest.spyOn(service as any, 'getBinanceData').mockResolvedValue(frame(1));
+        jest.spyOn(service as any, 'getYahooFinanceData').mockResolvedValue(frame(40));
         jest.spyOn(service as any, 'getAlphaVantageData').mockRejectedValue(new Error('no key'));
-        jest.spyOn(service as any, 'getBinanceData').mockResolvedValue(frame(40));
 
         const result = await service.getMarketData('BTCUSDT', '1d');
 
@@ -74,14 +74,14 @@ describe('F9-4 timeframe 1d data quality', () => {
             symbol: 'BTCUSDT',
             containerId: 'c',
         });
-        const yahoo = jest.spyOn(service as any, 'getYahooFinanceData').mockResolvedValue(frame(MIN_PROVIDER_CANDLES));
-        const binance = jest.spyOn(service as any, 'getBinanceData');
+        const binance = jest.spyOn(service as any, 'getBinanceData').mockResolvedValue(frame(MIN_PROVIDER_CANDLES));
+        const yahoo = jest.spyOn(service as any, 'getYahooFinanceData');
 
         const result = await service.getMarketData('BTCUSDT', '1d');
 
         expect(result!.close.length).toBe(MIN_PROVIDER_CANDLES);
-        expect(yahoo).toHaveBeenCalledTimes(1);
-        expect(binance).not.toHaveBeenCalled();
+        expect(binance).toHaveBeenCalledTimes(1);
+        expect(yahoo).not.toHaveBeenCalled();
     });
 });
 
