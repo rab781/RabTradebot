@@ -3261,6 +3261,21 @@ bot.command('apistatus', async (ctx) => {
   return;
 });
 
+// F10-15: /news SYMBOL — fast news digest. Skips the AI call, the chart and the ML model.
+bot.command('news', async (ctx) => {
+  const symbol = ctx.message.text.split(' ')[1]?.trim().toUpperCase();
+  if (!symbol) {
+    return ctx.reply('Please provide a symbol. Example: /news XRPUSDT');
+  }
+  try {
+    const result = await newsAnalyzer.analyzeComprehensiveNews(symbol, undefined, { withAi: false });
+    return ctx.reply(newsAnalyzer.formatNewsDigest(result));
+  } catch (error) {
+    logger.error({ err: error }, '[Bot] /news failed');
+    return ctx.reply(`❌ News lookup failed: ${(error as Error).message}`);
+  }
+});
+
 // F9-15: /clearcache [SYMBOL] — admin only. Drops cached candles and tickers.
 bot.command('clearcache', async (ctx) => {
   try {

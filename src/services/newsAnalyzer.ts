@@ -11,7 +11,13 @@ import {
     buildFearGreed,
     formatFearGreedLine,
     FearGreedIndex,
+    rankArticles,
+    formatRankedArticle,
+    parseCoindarEvents,
+    formatCatalystBlock,
+    UpcomingEvent,
 } from './newsScoring';
+import { getPrisma } from './databaseService';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -62,6 +68,13 @@ export interface NewsAnalysisResult {
     sentimentSource: 'chutes' | 'keyword_fallback';
     /** Crypto Fear & Greed index (F10-7); null when unavailable. */
     fearGreedIndex?: FearGreedIndex | null;
+    /** Upcoming events for the coin within 7 days (F10-8); empty without COINDAR_API_KEY. */
+    upcomingEvents?: UpcomingEvent[];
+}
+
+export interface NewsRunOptions {
+    /** Set false to skip the Chutes AI call (used by /news, which must stay fast). */
+    withAi?: boolean;
 }
 
 export type AiStatus = 'done' | 'timeout' | 'error' | 'skip';
@@ -124,16 +137,22 @@ export class NewsAnalyzer {
         return this.formatBasicAnalysis(result);
     }
 
-    async analyzeComprehensiveNews(symbol: string, currentPrice?: number): Promise<NewsAnalysisResult> {
+    async analyzeComprehensiveNews(symbol: string, currentPrice?: number, options: NewsRunOptions = {}): Promise<NewsAnalysisResult> {
         const coinName = this.getBaseCurrency(symbol);
         logger.info(`[SCRAPE] [START] symbol=${symbol} coin=${coinName}`);
 
-        const [rssResult, redditResult, cryptoPanicResult, fearGreedResult] = await Promise.allSettled([
+        const [rssResult, redditResult, cryptoPanicResult, fearGreedResult, coindarResult] = await Promise.allSettled([
             this.fetchRSSFeeds(coinName),
             this.fetchReddit(coinName),
             this.fetchCryptoPanic(coinName),
             this.fetchFearGreed(),
+            this.fetchCoindar(coinName),
         ]);
+        const upcomingEvents: UpcomingEvent[] =
+            coindarResult.status === 'fulfilled' ? coindarResult.value : [];
+        if (coindarResult.status === 'rejected') {
+            logger.warn(`[SCRAPE] [COINDAR][ERROR] symbol=${symbol} message=${coindarResult.reason?.message || coindarResult.reason}`);
+        }
 
         // F10-11: the same story from several feeds is counted once.
         const articles: NewsItem[] = dedupeArticles([
@@ -182,7 +201,8 @@ export class NewsAnalyzer {
         let aiAnalysis: ChutesAnalysis | undefined;
         let aiStatus: AiStatus = 'skip';
         let aiDurationMs: number | undefined;
-        if (this.chutesService?.isConfigured() && (articles.length > 0 || reddit.length > 0)) {
+        const aiWanted = options.withAi !== false;
+        if (aiWanted && this.chutesService?.isConfigured() && (articles.length > 0 || reddit.length > 0)) {
             logger.info(`[AI] [START] symbol=${symbol} articles=${articles.length} reddit=${reddit.length}`);
             const outcome = await guardAiCall(
                 () => this.chutesService!.analyzeRealNews(
@@ -211,9 +231,13 @@ export class NewsAnalyzer {
             logger.info(`[AI] [SKIP] symbol=${symbol} configured=${this.chutesService?.isConfigured() ? 'yes' : 'no'} articles=${articles.length} reddit=${reddit.length}`);
         }
 
+        // F10-16: keep the articles for later evaluation. Failures are logged and never block the reply.
+        void this.persistArticles(symbol, articles);
+
         return {
             symbol,
             timestamp: new Date(),
+            upcomingEvents,
             traditionalNews: {
                 articles,
                 sentiment: this.sentimentLabel(newsScore),
@@ -245,8 +269,9 @@ export class NewsAnalyzer {
             out += `🔹 NEWS ARTICLES (${result.traditionalNews.articles.length} found):\n`;
             out += `Sentiment: ${result.traditionalNews.sentiment}\n\n`;
             out += `Top Headlines:\n`;
-            result.traditionalNews.articles.slice(0, 5).forEach(a => {
-                out += `• [${a.source}] ${a.title}\n`;
+            // F10-13: ranked by relevance, top 3.
+            rankArticles(result.traditionalNews.articles).slice(0, 3).forEach(r => {
+                out += `${formatRankedArticle(r)}\n`;
             });
         } else {
             out += `🔹 NEWS: No significant news found\n`;
@@ -264,6 +289,11 @@ export class NewsAnalyzer {
         // F10-7: macro context line.
         if (result.fearGreedIndex) {
             out += `\n${formatFearGreedLine(result.fearGreedIndex)}\n`;
+        }
+        // F10-14: catalyst block only when an event is within 24 hours.
+        const catalyst = formatCatalystBlock(result.upcomingEvents ?? [], result.symbol);
+        if (catalyst) {
+            out += `\n${catalyst}\n`;
         }
 
         // If AI analysis is available, show it prominently instead of keyword-based sentiment
@@ -472,6 +502,94 @@ export class NewsAnalyzer {
             score += scoreText(post.title) * redditWeight(post, now);
         }
         return score;
+    }
+
+    /**
+     * F10-8: Coindar upcoming events. Requires COINDAR_API_KEY; otherwise returns [].
+     * The endpoint and response shape are not verified without a key (see parseCoindarEvents).
+     */
+    private async fetchCoindar(coinName: string): Promise<UpcomingEvent[]> {
+        const token = process.env.COINDAR_API_KEY;
+        if (!token) return [];
+
+        const iso = (d: Date) => d.toISOString().slice(0, 10);
+        const now = new Date();
+        const end = new Date(now.getTime() + 7 * 86_400_000);
+        const response = await axios.get('https://coindar.org/api/v2/events', {
+            timeout: 8000,
+            params: {
+                access_token: token,
+                filter_coins: coinName.toUpperCase(),
+                filter_date_start: iso(now),
+                filter_date_end: iso(end),
+            },
+        });
+        return parseCoindarEvents(response.data, now.getTime(), 7);
+    }
+
+    /** F10-16: store each article with its sentiment. Errors are logged, not thrown. */
+    private async persistArticles(symbol: string, articles: NewsItem[]): Promise<void> {
+        try {
+            const prisma = getPrisma();
+            const fetchedAt = new Date();
+            for (const a of articles.slice(0, 25)) {
+                if (!a.url) continue;
+                const sentimentScore = scoreText(`${a.title} ${a.summary}`);
+                const weight = authorityWeight(a.source);
+                await prisma.newsArticle.upsert({
+                    where: { symbol_url: { symbol, url: a.url } },
+                    create: {
+                        symbol,
+                        title: a.title,
+                        url: a.url,
+                        source: a.source,
+                        publishedAt: a.publishedAt,
+                        sentimentScore,
+                        authorityWeight: weight,
+                        fetchedAt,
+                    },
+                    update: { sentimentScore, authorityWeight: weight, fetchedAt },
+                });
+            }
+        } catch (error) {
+            logger.warn(`[NEWS] [PERSIST][ERROR] symbol=${symbol} message=${(error as Error).message}`);
+        }
+    }
+
+    /**
+     * F10-15: the /news reply. Top five articles with links, Reddit discussions,
+     * the macro index, catalysts and the combined label.
+     */
+    formatNewsDigest(result: NewsAnalysisResult, now: number = Date.now()): string {
+        const lines: string[] = [`📰 NEWS DIGEST — ${result.symbol}`, ''];
+
+        const ranked = rankArticles(result.traditionalNews.articles, now).slice(0, 5);
+        if (ranked.length === 0) {
+            lines.push('No recent articles found.');
+        } else {
+            ranked.forEach((r, i) => {
+                lines.push(`${i + 1}. ${formatRankedArticle(r, now)}`);
+                if (r.item.url) lines.push(`   🔗 ${r.item.url}`);
+            });
+        }
+
+        lines.push('');
+        if (result.redditSentiment.posts.length > 0) {
+            lines.push(`🗣️ Reddit: ${result.redditSentiment.label}`);
+            result.redditSentiment.posts.slice(0, 3).forEach(p => {
+                lines.push(`• [r/${p.subreddit}] ${p.title} (↑${p.score})`);
+            });
+        } else {
+            lines.push('🗣️ Reddit: no posts found');
+        }
+
+        if (result.fearGreedIndex) lines.push(formatFearGreedLine(result.fearGreedIndex));
+
+        const catalyst = formatCatalystBlock(result.upcomingEvents ?? [], result.symbol, now);
+        if (catalyst) lines.push('', catalyst);
+
+        lines.push('', `🎯 Combined: ${result.combinedSentiment.label} (confidence ${result.combinedSentiment.confidence.toFixed(1)}%)`);
+        return lines.join('\n');
     }
 
     /** F10-7: alternative.me Fear & Greed index, free and without a key. */

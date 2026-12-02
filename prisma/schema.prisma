@@ -309,3 +309,19 @@ model ErrorLog {
   @@index([source])
   @@index([createdAt])
 }
+
+// F10-16: news articles kept for sentiment evaluation later.
+model NewsArticle {
+  id              String   @id @default(uuid())
+  symbol          String
+  title           String
+  url             String
+  source          String
+  publishedAt     DateTime
+  sentimentScore  Float
+  authorityWeight Float
+  fetchedAt       DateTime @default(now())
+
+  @@unique([symbol, url])
+  @@index([symbol, publishedAt])
+}

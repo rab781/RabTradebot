@@ -168,6 +168,87 @@ export function redditWeight(post: Pick<RedditPost, 'score' | 'numComments' | 'c
     return engagement * commentFactor * decay;
 }
 
+// ─── Ranking and display (F10-13, F10-14) ─────────────────────────────────────
+
+export interface RankedArticle {
+    item: NewsItem;
+    relevancePct: number;
+    sentimentScore: number;
+}
+
+/**
+ * Relevance = 50% recency (1 at 0 h, 0 at 24 h or older)
+ *           + 30% sentiment intensity (|score| up to 3)
+ *           + 20% source authority (1.0 at baseline, 1.5 at the top tier).
+ */
+export function rankArticles(items: NewsItem[], now: number = Date.now()): RankedArticle[] {
+    return items
+        .map((item) => {
+            const ageHours = Math.max(0, (now - item.publishedAt.getTime()) / 3_600_000);
+            const recency = Math.max(0, 1 - ageHours / 24);
+            const sentimentScore = scoreText(`${item.title} ${item.summary}`);
+            const intensity = Math.min(1, Math.abs(sentimentScore) / 3);
+            const authority = Math.min(1, Math.max(0, (authorityWeight(item.source) - 1) / 0.5));
+            const relevance = 0.5 * recency + 0.3 * intensity + 0.2 * authority;
+            return { item, relevancePct: Math.round(relevance * 100), sentimentScore };
+        })
+        .sort((a, b) => b.relevancePct - a.relevancePct);
+}
+
+export function timeAgo(date: Date, now: number = Date.now()): string {
+    const minutes = Math.max(0, Math.round((now - date.getTime()) / 60_000));
+    if (minutes < 60) return `${minutes} menit lalu`;
+    const hours = Math.round(minutes / 60);
+    if (hours < 48) return `${hours} jam lalu`;
+    return `${Math.round(hours / 24)} hari lalu`;
+}
+
+/** F10-13: two-line entry for one article, as in the roadmap example. */
+export function formatRankedArticle(r: RankedArticle, now: number = Date.now()): string {
+    const icon = r.sentimentScore > 0 ? '🟢 Bullish' : r.sentimentScore < 0 ? '🔴 Bearish' : '⚪ Neutral';
+    const arrow = r.sentimentScore > 0 ? '📈' : r.sentimentScore < 0 ? '📉' : '📰';
+    return `${arrow} [${r.item.source}] ${r.item.title}\n` +
+        `   ⏰ ${timeAgo(r.item.publishedAt, now)} | 🎯 Relevance: ${r.relevancePct}% | Sentiment: ${icon}`;
+}
+
+// ─── Catalysts (F10-8, F10-14) ────────────────────────────────────────────────
+
+export interface UpcomingEvent {
+    title: string;
+    date: Date;
+    importance: number; // 1..5
+}
+
+/**
+ * Coindar's response is parsed defensively: the list may sit at the top level or under `data`,
+ * and field names vary. Events outside [now, now + days] are dropped.
+ */
+export function parseCoindarEvents(raw: any, now: number = Date.now(), days: number = 7): UpcomingEvent[] {
+    const list: any[] = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : [];
+    const horizon = now + days * 86_400_000;
+    const events: UpcomingEvent[] = [];
+    for (const e of list) {
+        const title = String(e?.title ?? '').trim();
+        const date = new Date(e?.date_event ?? e?.date ?? '');
+        if (!title || Number.isNaN(date.getTime())) continue;
+        if (date.getTime() < now || date.getTime() > horizon) continue;
+        const importance = Math.min(5, Math.max(1, Math.round(Number(e?.importance) || 3)));
+        events.push({ title, date, importance });
+    }
+    return events.sort((a, b) => a.date.getTime() - b.date.getTime());
+}
+
+/** F10-14: the block shown when an event is inside the next 24 hours. Empty string otherwise. */
+export function formatCatalystBlock(events: UpcomingEvent[], symbol: string, now: number = Date.now()): string {
+    const soon = events.filter((e) => e.date.getTime() - now <= 86_400_000);
+    if (soon.length === 0) return '';
+    const lines = soon.map((e) => {
+        const hours = Math.max(0, Math.round((e.date.getTime() - now) / 3_600_000));
+        return `• ${symbol}: [${e.importance}/5 importance] "${e.title}" — in ${hours} hours`;
+    });
+    return `⚡ UPCOMING CATALYST (< 24h):\n${lines.join('\n')}\n⚠️ High volatility expected around this event`;
+}
+
 // ─── Fear & Greed (F10-7) ─────────────────────────────────────────────────────
 
 export interface FearGreedIndex {

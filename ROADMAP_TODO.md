@@ -1223,7 +1223,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
   - Tambah ke `NewsAnalysisResult` interface: `fearGreedIndex: { value: number, label: string, trend: 'improving'|'worsening'|'stable' }`
   - Tampilkan di output `/analyze`: `📊 Fear & Greed Index: 72 (Greed) ↑ improving`
 
-- [ ] **[F10-8]** Integrasi Coindar untuk upcoming crypto events/catalysts
+- [ ] **[F10-8]** Integrasi Coindar untuk upcoming crypto events/catalysts — _Sebagian: kode aktif bila `COINDAR_API_KEY` diisi. Endpoint, bentuk respons, dan filter koin belum diverifikasi, karena kunci belum ada._
   - API: `https://coindar.org/api/v2/events?access_token={TOKEN}&filter_coins={COIN}&filter_date_start={today}`
   - Register free: `https://coindar.org/`
   - Tambah ke `.env.example`: `COINDAR_API_KEY`
@@ -1267,7 +1267,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
 
 ### 10.4 Telegram Output Improvement untuk News
 
-- [ ] **[F10-13]** Perbaiki format output berita di Telegram
+- [x] **[F10-13]** Perbaiki format output berita di Telegram — _Selesai: top 3 diurutkan menurut relevansi (recency, intensitas sentimen, otoritas sumber), dengan format dari roadmap._
   - File: `src/services/newsAnalyzer.ts` → method `formatBasicAnalysis()`
   - Sekarang: daftar headline biasa tanpa ranking relevansi
   - Update: sorting artikel berdasarkan relevance score (kombinasi: recency + sentiment intensity + source authority)
@@ -1277,7 +1277,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
        ⏰ 2 jam lalu | 🎯 Relevance: 94% | Sentiment: 🟢 Bullish
     ```
 
-- [ ] **[F10-14]** Tambah "Event Alert" ke output analisis
+- [ ] **[F10-14]** Tambah "Event Alert" ke output analisis — _Sebagian: blok siap di `/news` dan di `/analyze` (mode tanpa AI). Blok hanya muncul bila ada event, dan event butuh `COINDAR_API_KEY`._
   - Jika ada upcoming event dalam 24 jam (dari Coindar) → tambah section khusus:
     ```
     ⚡ UPCOMING CATALYST (< 24h):
@@ -1285,7 +1285,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
     ⚠️ High volatility expected around this event
     ```
 
-- [ ] **[F10-15]** Tambah `/news <symbol>` command yang dedicated
+- [x] **[F10-15]** Tambah `/news <symbol>` command yang dedicated — _Selesai: artikel top 5 dengan tautan, Reddit, F&G, catalyst, dan label gabungan. Tanpa AI, chart, dan ML. Waktu < 5 detik belum diukur._
   - File: `src/enhancedBot.ts`
   - Berbeda dari `/analyze` yang comprehensive, `/news XRPUSDT` fokus hanya pada:
     1. Top 5 artikel terbaru + click-able links
@@ -1300,7 +1300,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
 
 ### 10.5 Persistensi & Monitoring News Data
 
-- [ ] **[F10-16]** Buat tabel `NewsArticle` di Prisma schema
+- [x] **[F10-16]** Buat tabel `NewsArticle` di Prisma schema — _Selesai: model, migrasi `20261202120000_add_news_article` sudah diterapkan ke `dev.db`. Artikel disimpan per analisis, unik per `(symbol, url)`._
   - File: `prisma/schema.prisma`
   - Fields: `id, symbol, title, url, source, publishedAt, sentimentScore, authorityWeight, fetchedAt`
   - Index: `(symbol, publishedAt)` untuk query efisien
