@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { resolveBinanceEndpoints } from './binanceEndpoints';
-import { ProviderCircuitBreaker } from './providerCircuitBreaker';
+import { ProviderCircuitBreaker, ProviderCircuitSnapshot, CircuitState } from './providerCircuitBreaker';
 import * as https from 'https';
 import { DataFrame } from '../types/dataframe';
 import { logger } from '../utils/logger';
@@ -74,7 +74,11 @@ export class TradingViewService {
     private insecureAgent = new https.Agent({ rejectUnauthorized: false });
     private readonly binanceKlinesUrl: string;
     
+    /** F9-7: every live instance, so /healthcheck can report the process-wide provider state. */
+    private static readonly liveInstances = new Set<TradingViewService>();
+
     constructor(config: TradingViewConfig) {
+        TradingViewService.liveInstances.add(this);
         this.config = config;
         const configuredBase = resolveBinanceEndpoints().spotPublicRestBaseUrl;
         this.binanceKlinesUrl = `${configuredBase}/api/v3/klines`;
@@ -192,8 +196,31 @@ export class TradingViewService {
     }
 
     /** F9-7: circuit state per provider, for /healthcheck. */
-    getProviderCircuitStatus() {
+    getProviderCircuitStatus(): ProviderCircuitSnapshot[] {
         return this.providerBreaker.getSnapshot();
+    }
+
+    /** F9-7: one row per provider across all instances. Worst state wins; failures are summed. */
+    static aggregateProviderStatus(): ProviderCircuitSnapshot[] {
+        const rank: Record<CircuitState, number> = { CLOSED: 0, HALF_OPEN: 1, OPEN: 2 };
+        const merged = new Map<string, ProviderCircuitSnapshot>();
+        for (const svc of TradingViewService.liveInstances) {
+            for (const s of svc.getProviderCircuitStatus()) {
+                const cur = merged.get(s.provider);
+                if (!cur) {
+                    merged.set(s.provider, { ...s });
+                    continue;
+                }
+                merged.set(s.provider, {
+                    provider: s.provider,
+                    state: rank[s.state] > rank[cur.state] ? s.state : cur.state,
+                    consecutiveFailures: Math.max(cur.consecutiveFailures, s.consecutiveFailures),
+                    totalFailures: cur.totalFailures + s.totalFailures,
+                    lastFailureAt: Math.max(cur.lastFailureAt ?? 0, s.lastFailureAt ?? 0) || null,
+                });
+            }
+        }
+        return [...merged.values()];
     }
 
     async getSpotPrice(symbol: string): Promise<number | null> {

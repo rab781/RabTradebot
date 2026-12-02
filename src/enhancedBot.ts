@@ -3312,8 +3312,10 @@ bot.command('healthcheck', async (ctx) => {
 
     const statusIcon = snapshot.overallStatus === 'ok' ? '✅' : snapshot.overallStatus === 'degraded' ? '⚠️' : '🚨';
     const comp = snapshot.components;
+    const providerStatus = TradingViewService.aggregateProviderStatus();
+    const candleStats = PublicCryptoService.aggregateCandleCacheStats();
 
-    const fmt = (name: string, c: { status: string; message: string }) => {
+    const fmt =(name: string, c: { status: string; message: string }) => {
       const icon = c.status === 'ok' ? '✅' : c.status === 'degraded' ? '⚠️' : '🚨';
       return `${icon} ${name}: ${c.message}`;
     };
@@ -3334,6 +3336,15 @@ bot.command('healthcheck', async (ctx) => {
       `🧠 Memory: ${snapshot.memoryUsageMb.toFixed(0)} MB`,
       `📨 Request Count: ${stats.totalCommands}`,
       `🔌 WS Streams: ${connectionManager.getActiveStreamCount()}`,
+      '',
+      '🔁 Provider circuits (F9-7):',
+      ...(providerStatus.length === 0
+        ? ['  (belum ada request provider)']
+        : providerStatus.map((p) => {
+            const icon = p.state === 'CLOSED' ? '✅' : p.state === 'HALF_OPEN' ? '⚠️' : '🚨';
+            return `  ${icon} ${p.provider}: ${p.state} | consecutive=${p.consecutiveFailures} total_failures=${p.totalFailures}`;
+          })),
+      `🗄 Candle cache (F9-13): hit rate ${(candleStats.hitRate * 100).toFixed(1)}% | hits=${candleStats.hits} misses=${candleStats.misses} entries=${candleStats.entries}`,
     ].join('\n');
 
     try {

@@ -4,6 +4,7 @@ import * as https from 'https';
 import { logger } from '../utils/logger';
 import { resolveBinanceEndpoints } from './binanceEndpoints';
 import { TtlCache, candleTtlMs, CacheStats } from './marketDataCache';
+import { svcLine } from '../utils/serviceLog';
 
 /** F9-3: default candle counts per interval, used when the caller does not ask for a number. */
 export const ADAPTIVE_CANDLE_LIMITS: Record<string, number> = {
@@ -36,10 +37,13 @@ export class PublicCryptoService {
     private readonly candleCache = new TtlCache<any[]>();
     /** F9-12: 24hr tickers are cached for TICKER_TTL_MS. */
     private readonly tickerCache = new TtlCache<any>();
+    /** Every live instance, so /healthcheck can report process-wide cache use. */
+    private static readonly liveInstances = new Set<PublicCryptoService>();
     private readonly insecureAgent = new https.Agent({ rejectUnauthorized: false });
     private readonly secureAgent?: https.Agent;
 
     constructor() {
+        PublicCryptoService.liveInstances.add(this);
         const configuredBase = resolveBinanceEndpoints().spotPublicRestBaseUrl;
         this.BASE_URL = `${configuredBase}/api/v3`;
 
@@ -99,17 +103,32 @@ export class PublicCryptoService {
         return this.candleCache.stats();
     }
 
+    /** F9-13: candle cache totals across every live instance, for /healthcheck. */
+    static aggregateCandleCacheStats(): CacheStats {
+        let hits = 0;
+        let misses = 0;
+        let entries = 0;
+        for (const svc of PublicCryptoService.liveInstances) {
+            const s = svc.getCandleCacheStats();
+            hits += s.hits;
+            misses += s.misses;
+            entries += s.entries;
+        }
+        const lookups = hits + misses;
+        return { hits, misses, entries, hitRate: lookups === 0 ? 0 : hits / lookups };
+    }
+
     async getCandlestickData(symbol: string, interval: string = '1h', requestedLimit?: number): Promise<any[]> {
         const limit = resolveCandleLimit(interval, requestedLimit);
         const cacheKey = `${symbol}|${interval}|${limit}`;
         const cached = this.candleCache.get(cacheKey);
         if (cached) {
-            logger.info(`[Cache HIT] ${cacheKey}`);
+            logger.info(svcLine('PublicCrypto', 'CACHE_HIT', cacheKey));
             return cached;
         }
 
+        const fetchStartedAt = Date.now();
         try {
-            logger.info(`[PublicCryptoService] Fetching candlestick data for ${symbol} (${interval}, limit: ${limit})`);
             
             const response = await this.getWithTlsFallback(`${this.BASE_URL}/klines`, {
                 params: {
@@ -120,13 +139,13 @@ export class PublicCryptoService {
                 timeout: 10000
             });
 
-            logger.info(`[PublicCryptoService] Successfully fetched ${response.data.length} candles for ${symbol}`);
+            logger.info(svcLine('PublicCrypto', 'FETCH', `${symbol} klines ${interval} limit=${limit} -> ${response.data.length} candles in ${Date.now() - fetchStartedAt}ms`));
             // F9-1: surface short responses instead of silently analysing less data.
             if (response.data.length < limit * 0.8) {
                 logger.warn(`[PublicCryptoService] Short candle response for ${symbol} ${interval}: got ${response.data.length} of requested ${limit}`);
             }
             this.candleCache.set(cacheKey, response.data, candleTtlMs(interval));
-            logger.info(`[Cache SET] ${cacheKey}`);
+            logger.info(svcLine('PublicCrypto', 'CACHE_SET', cacheKey));
             return response.data;
         } catch (error: any) {
             logger.error({ err: error.message }, `[PublicCryptoService] Error fetching candlestick data for ${symbol}:`);

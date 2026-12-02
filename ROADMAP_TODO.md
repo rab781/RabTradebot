@@ -956,14 +956,15 @@
 >
 > **Status (2026-12-02): sebagian.**
 > - ✅ Selesai: F9-9 (batas waktu AI 30 detik, status DONE/TIMEOUT/ERROR), F9-11 (`aiStatus` dan `sentimentSource` di hasil; fallback keyword tetap mengisi sentimen).
-> - 🟡 Sebagian: F9-1 (peringatan saat candle kurang dari 80% limit; akar masalah 56/100 belum diinvestigasi), F9-7 (circuit breaker di `TradingViewService` dan `getProviderCircuitStatus()`; belum tampil di `/healthcheck`), F9-10 (log timing AI; belum disimpan ke DB), F9-12 dan F9-13 (cache TTL hanya untuk candlestick; ticker dan recent trades belum; hit rate belum tampil di `/healthcheck`).
+> - ✅ Selesai (2026-12-02, lanjutan): F9-7 (circuit breaker tampil di `/healthcheck`), F9-13 (hit rate cache candle di `/healthcheck`).
+> - 🟡 Sebagian: F9-1 (peringatan saat candle kurang dari 80% limit ada; live check 2026-12-02 mengembalikan 100/100 untuk XRPUSDT dan BTCUSDT di 4h dan 1d dari `data-api.binance.vision`, jadi akar 56/100 tidak bisa direproduksi; tetap dibuka), F9-10 (log timing AI; belum disimpan ke DB), F9-12 (cache TTL untuk candlestick dan ticker; recent trades belum).
 > - 🧭 Keputusan data (2026-12-02): data publik (candle, ticker, depth, stream) selalu dari mainnet, sedangkan order dan akun privat tetap di testnet. Alasannya: candle testnet hanya 5 dari 100 untuk BTCUSDT 1h. `api.binance.com` memberi 403 ke IP server ini, jadi data publik memakai `data-api.binance.vision`.
 > - ✅ Selesai (2026-12-02): F9-3 (limit default per timeframe; limit dari caller tetap dihormati), F9-4 (akar masalah: Yahoo `range=1d` hanya mengembalikan 1 candle; sekarang `range=1y`, dan provider dengan kurang dari 30 candle dilewati).
 > - 🟡 Sebagian (2026-12-02): F9-2 (`assertEnoughCandles` 30 candle di `findSupportResistance`; watermark "Insufficient Data" di chart belum ada).
 > - ✅ Selesai (2026-12-02, sesi lanjutan): F9-5 (timeout 5 detik per provider, satu percobaan), F9-6 (provider terakhir yang berhasil dicoba dulu per `symbol|interval`, TTL 30 menit), F9-15 (`/clearcache [SYMBOL]`, admin only).
 > - 🟡 Sebagian (sesi lanjutan): F9-8 (Binance sekarang pertama; CoinGecko belum ditambahkan), F9-12 (ticker 24hr di-cache 60 detik; recent trades belum), F9-14 (candle sudah lewat cache di `findSupportResistance`; `analyzeMultipleTimeframes` masih memanggil Binance langsung).
 > - ✅ Selesai (sesi lanjutan): F9-17 dan F9-18 (`formatAnalysisSummary` di `simpleComprehensiveAnalyzer.ts`).
-> - ⏳ Belum: F9-16 (prefix log konsisten di semua service; perubahan lintas banyak file).
+> - 🟡 Sebagian: F9-16 (prefix log konsisten; helper `svcLine()` dan pemakaian di `PublicCryptoService`; service lain belum).
 > - Test baru: `tests/fase9-provider-routing.test.ts`, `tests/fase9-analysis-summary.test.ts`.
 > - Test baru: `tests/fase9-timeframe-quality.test.ts` (F9-2, F9-3, F9-4). Chart 1d live belum dicek ulang.
 > - Test: `tests/fase9-hardening.test.ts` (13 test).
@@ -1033,7 +1034,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
   - TTL cache: 30 menit (setelah itu reset ke urutan default lagi)
   - Manfaat: eliminasi 70-80% waktu retry yang terbuang
 
-- [ ] **[F9-7]** Tambah circuit breaker per provider eksternal
+- [x] **[F9-7]** Tambah circuit breaker per provider eksternal _(Selesai 2026-12-02: `getProviderCircuitStatus()` dan `TradingViewService.aggregateProviderStatus()` tampil di `/healthcheck`.)_
   - Buat `src/services/providerCircuitBreaker.ts`
   - State machine: `CLOSED` → `OPEN` (setelah 3 fail berturut) → `HALF_OPEN` (setelah 5 menit)
   - Jika provider dalam state `OPEN` → skip langsung, jangan buang waktu dengan request
@@ -1086,7 +1087,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
   - Method: `cache.get(key)` → return data jika belum expired, null jika expired
   - Method: `cache.set(key, data, ttlMs)` → simpan ke map
 
-- [ ] **[F9-13]** Integrasikan `marketDataCache` ke `PublicCryptoService`
+- [x] **[F9-13]** Integrasikan `marketDataCache` ke `PublicCryptoService` _(Selesai 2026-12-02: hit rate candle tampil di `/healthcheck` lewat `PublicCryptoService.aggregateCandleCacheStats()`.)_
   - File: `src/services/publicCryptoService.ts`
   - Sebelum fetch → cek cache. Jika hit: return cached data + log `[Cache HIT]`
   - Setelah fetch sukses → simpan ke cache + log `[Cache SET]`
@@ -1106,7 +1107,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
 
 ### 9.5 Observability & Logging Improvements
 
-- [ ] **[F9-16]** Strukturkan log `/analyze` dengan prefix yang konsisten
+- [ ] **[F9-16]** Strukturkan log `/analyze` dengan prefix yang konsisten _(Sebagian 2026-12-02: helper `svcLine()` di `src/utils/serviceLog.ts`; sudah dipakai di log cache dan fetch `PublicCryptoService`. Service lain belum.)_
   - Saat ini: beberapa log memakai `[AdvancedAnalyzer]`, beberapa `[PublicCryptoService]`, dll.
   - Standard baru: `[SVC:NamaService] [ACTION] detail`
   - Contoh: `[SVC:PublicCrypto] [FETCH] XRPUSDT klines 4h limit=100 → 56 candles in 320ms`
