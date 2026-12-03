@@ -17,6 +17,7 @@ import { tradingApplicationService } from './services/tradingApplicationService'
 import { PublicCryptoService } from './services/publicCryptoService';
 import { createApiRouter } from './api/apiRouter';
 import { login, requireJwt } from './api/auth';
+import { attachMarketSocket } from './api/marketSocket';
 
 const PORT = Number(process.env.WEB_PORT || 3000);
 const HOST = process.env.WEB_HOST || '0.0.0.0';
@@ -397,6 +398,9 @@ io.on('connection', (socket) => {
         withLogContext({ service: 'webServer' }).info('Client disconnected from dashboard');
     });
 });
+
+// F8-8: /ws/market price stream for browsers (JWT required, see src/api/marketSocket.ts).
+attachMarketSocket(httpServer);
 
 // Start server
 export function startWebServer() {
