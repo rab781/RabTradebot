@@ -810,7 +810,7 @@
   - Return: harga real-time dari cache WebSocket
   - Jika WS tidak aktif, fallback ke `getCurrentPrice()` REST
 
-- [ ] **[F8-8]** Implementasi WebSocket endpoint `/ws/market`
+- [x] **[F8-8]** Implementasi WebSocket endpoint `/ws/market` _(Selesai 2026-12-03: `src/api/marketSocket.ts`, di-attach ke HTTP server di `webServer.ts`. Protokol: client kirim `{"type":"auth","token"}` pertama dalam 10 detik (JWT dari F8-9, gagal → close 4401), lalu `subscribe`/`unsubscribe` dengan `symbols` (maks 10 per client, 20 stream total). Server kirim frame `{"type":"ticker","symbol","price","change24h","volume"}`. Satu stream ticker Binance per simbol dibagi antar client. Diuji: unit test dan probe live (auth OK, XRPUSDT, 3 tick diterima).)_
   - Proxy price stream dari `BinanceWebSocketService` ke browser client
   - Format pesan: `{ type: 'ticker', symbol, price, change24h, volume }`
   - Auto-subscribe ke symbol yang diminta client
