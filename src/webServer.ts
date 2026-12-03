@@ -15,6 +15,7 @@ import { healthMonitor } from './services/healthMonitor';
 import { withLogContext } from './utils/logger';
 import { tradingApplicationService } from './services/tradingApplicationService';
 import { PublicCryptoService } from './services/publicCryptoService';
+import { createApiRouter } from './api/apiRouter';
 
 const PORT = Number(process.env.WEB_PORT || 3000);
 const HOST = process.env.WEB_HOST || '0.0.0.0';
@@ -99,6 +100,8 @@ app.get('/', (req: Request, res: Response) => {
 
 // API Routes
 app.use('/api', rateLimiterMiddleware);
+// F8-1: REST routes for portfolio, trades, performance, backtests and signals (src/api/apiRouter.ts).
+app.use('/api', createApiRouter());
 
 // Get dashboard data
 app.get('/api/dashboard', (req: Request, res: Response) => {
@@ -111,18 +114,6 @@ app.get('/api/dashboard', (req: Request, res: Response) => {
     }
 });
 
-// Get trades
-app.get('/api/trades', (req: Request, res: Response) => {
-    try {
-        const limit = parseInt(req.query.limit as string) || 50;
-        const trades = stateManager.getTrades(limit);
-        res.json(trades);
-    } catch (error: any) {
-        withLogContext({ service: 'webServer' }).error(`Trades API error: ${error.message}`);
-        res.status(500).json({ error: 'An internal server error occurred' });
-    }
-});
-
 // Get open trades
 app.get('/api/trades/open', (req: Request, res: Response) => {
     try {
@@ -130,18 +121,6 @@ app.get('/api/trades/open', (req: Request, res: Response) => {
         res.json(openTrades);
     } catch (error: any) {
         withLogContext({ service: 'webServer' }).error(`Open trades API error: ${error.message}`);
-        res.status(500).json({ error: 'An internal server error occurred' });
-    }
-});
-
-// Get signals
-app.get('/api/signals', (req: Request, res: Response) => {
-    try {
-        const limit = parseInt(req.query.limit as string) || 20;
-        const signals = stateManager.getSignals(limit);
-        res.json(signals);
-    } catch (error: any) {
-        withLogContext({ service: 'webServer' }).error(`Signals API error: ${error.message}`);
         res.status(500).json({ error: 'An internal server error occurred' });
     }
 });
@@ -186,17 +165,6 @@ app.get('/api/news', (req: Request, res: Response) => {
         res.json(news);
     } catch (error: any) {
         withLogContext({ service: 'webServer' }).error(`News API error: ${error.message}`);
-        res.status(500).json({ error: 'An internal server error occurred' });
-    }
-});
-
-// Get portfolio
-app.get('/api/portfolio', (req: Request, res: Response) => {
-    try {
-        const portfolio = stateManager.getPortfolio();
-        res.json(portfolio);
-    } catch (error: any) {
-        withLogContext({ service: 'webServer' }).error(`Portfolio API error: ${error.message}`);
         res.status(500).json({ error: 'An internal server error occurred' });
     }
 });

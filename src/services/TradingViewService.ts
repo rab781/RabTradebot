@@ -4,6 +4,7 @@ import { ProviderCircuitBreaker, ProviderCircuitSnapshot, CircuitState } from '.
 import * as https from 'https';
 import { DataFrame } from '../types/dataframe';
 import { dropUnclosedCandles } from './publicCryptoService';
+import { svcLine } from '../utils/serviceLog';
 import { logger } from '../utils/logger';
 
 /**
@@ -203,7 +204,7 @@ export class TradingViewService {
         for (const provider of ordered) {
             // F9-7: an open circuit is skipped without a network call.
             if (!this.providerBreaker.canRequest(provider.name)) {
-                logger.info(`[Provider] ${provider.name} skipped: circuit OPEN`);
+                logger.info(svcLine('TradingView', 'SKIP_CIRCUIT_OPEN', `${symbol} ${interval} ${provider.name}`));
                 continue;
             }
 
@@ -222,12 +223,12 @@ export class TradingViewService {
                 this.providerBreaker.recordFailure(provider.name);
                 // F9-5: one attempt per provider, with a per-provider failure log.
                 logger.info(
-                    `[Provider] ${provider.name} failed in ${Date.now() - startedAt}ms: ${error?.message ?? error}`
+                    svcLine('TradingView', 'PROVIDER_FAIL', `${symbol} ${interval} ${provider.name} ${Date.now() - startedAt}ms: ${error?.message ?? error}`)
                 );
             }
         }
 
-        logger.error(`[Provider] all data sources failed for ${symbol} ${interval}`);
+        logger.error(svcLine('TradingView', 'ALL_FAILED', `${symbol} ${interval}`));
         return null;
     }
 

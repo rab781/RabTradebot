@@ -3,6 +3,7 @@ const BinanceFactory = require('node-binance-api');
 import { VolumeAnalysis, SupportResistance, Candle, TimeFrame } from '../types/trading';
 import { PublicCryptoService } from './publicCryptoService';
 import { logger } from '../utils/logger';
+import { svcLine } from '../utils/serviceLog';
 
 /** F9-2: below this many candles, support/resistance is not meaningful. */
 export const MIN_SR_CANDLES = 30;
@@ -124,7 +125,7 @@ export class AdvancedAnalyzer {
         }
     }
     async findSupportResistance(symbol: string): Promise<SupportResistance> {
-        logger.info(`[AdvancedAnalyzer] Finding support/resistance for ${symbol}`);
+        logger.info(svcLine('AdvancedAnalyzer', 'SR_START', symbol));
 
         try {
             // Prefer public API first for reliability and consistency
@@ -147,7 +148,7 @@ export class AdvancedAnalyzer {
                 throw new Error('No candle data available');
             }
 
-            logger.info(`[AdvancedAnalyzer] Retrieved ${candles.length} candles for ${symbol}`);
+            logger.info(svcLine('AdvancedAnalyzer', 'CANDLES', `${symbol} ${candles.length}`));
             assertEnoughCandles(candles.length);
 
             const prices = candles
@@ -259,9 +260,7 @@ export class AdvancedAnalyzer {
 
             const timeframeResults = await Promise.all(
                 timeframes.map(async (timeframe) => {
-                    logger.info(
-                        `[AdvancedAnalyzer] Analyzing ${timeframe} timeframe for ${symbol}`
-                    );
+                    logger.info(svcLine('AdvancedAnalyzer', 'TF_START', `${symbol} ${timeframe}`));
                     // F9-14: public cached path first; the private API is only a fallback.
                     let candles: any[];
                     try {

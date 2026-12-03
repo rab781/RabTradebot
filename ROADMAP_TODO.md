@@ -782,27 +782,27 @@
 
 ### 8.1 Backend REST API Endpoints (Foundation — Sprint Pertama)
 
-- [ ] **[F8-1]** Perluas `src/webServer.ts` — tambah REST API router terpisah di `/api/*`
+- [x] **[F8-1]** Perluas `src/webServer.ts` — tambah REST API router terpisah di `/api/*` _(Selesai 2026-12-03: `src/api/apiRouter.ts`. CORS dan JWT auth belum: auth ada di F8-9.)_
   - Gunakan Express Router agar tidak mengotori server utama
   - Middleware: CORS untuk dev, auth middleware via JWT
 
-- [ ] **[F8-2]** Implementasi `GET /api/portfolio`
+- [x] **[F8-2]** Implementasi `GET /api/portfolio` _(Selesai 2026-12-03: saldo USDT dari Binance bila API key ada, posisi OPEN dari DB dengan harga live, unrealized PnL dan margin. Tanpa API key, saldo bernilai null dan `balanceSource` menjadi `unavailable`.)_
   - Return: `{ totalBalance, availableBalance, openPositions[], unrealizedPnL, marginUsed }`
   - Sumber data: `getAccountBalance()` + open trades dari DB
 
-- [ ] **[F8-3]** Implementasi `GET /api/trades?status=open|closed&symbol=X&limit=N`
+- [x] **[F8-3]** Implementasi `GET /api/trades?status=open|closed&symbol=X&limit=N` _(Selesai 2026-12-03: pagination dengan `offset`; `status` lain selain open/closed ditolak 400.)_
   - Return: array trade dengan field: `id, symbol, side, entryPrice, exitPrice, profit, status, duration`
   - Support pagination dengan `offset` query param
 
-- [ ] **[F8-4]** Implementasi `GET /api/performance`
+- [x] **[F8-4]** Implementasi `GET /api/performance` _(Selesai 2026-12-03: dihitung dari trade CLOSED di DB. `sharpeRatio` per trade, tidak dianualisasi; `winRate` berupa pecahan 0..1. Diuji lewat unit test; DB saat ini belum punya trade.)_
   - Return: `{ equityCurve[], sharpeRatio, maxDrawdown, totalReturn, winRate, profitFactor }`
   - Hitung dari semua closed trades di DB
 
-- [ ] **[F8-5]** Implementasi `GET /api/backtest/results?strategy=X&limit=N`
+- [x] **[F8-5]** Implementasi `GET /api/backtest/results?strategy=X&limit=N` _(Selesai 2026-12-03: dari tabel `BacktestResult`, urut terbaru. Field `roi` dan `maxDrawdown` berupa persen.)_
   - Return: hasil `BacktestResult` terbaru per strategi dari DB
   - Field: `strategy, period, totalTrades, winRate, roi, sharpe, maxDrawdown, params`
 
-- [ ] **[F8-6]** Implementasi `GET /api/signals?limit=N`
+- [x] **[F8-6]** Implementasi `GET /api/signals?limit=N` _(Selesai 2026-12-03 dengan sumber in-memory: `AgentAnalysisLog` menunggu Fase 7. `reasoning` masih null karena `Signal` belum menyimpan alasan.)_
   - Return: riwayat sinyal terbaru dari `AgentAnalysisLog` (jika Fase 7 aktif) atau dari `SignalResult` log
   - Field: `timestamp, symbol, action, confidence, reasoning`
 
@@ -1108,7 +1108,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
 
 ### 9.5 Observability & Logging Improvements
 
-- [ ] **[F9-16]** Strukturkan log `/analyze` dengan prefix yang konsisten _(Sebagian 2026-12-02: helper `svcLine()` di `src/utils/serviceLog.ts`; sudah dipakai di log cache dan fetch `PublicCryptoService`. Service lain belum.)_
+- [ ] **[F9-16]** Strukturkan log `/analyze` dengan prefix yang konsisten _(Sebagian 2026-12-03: `svcLine()` dipakai di `PublicCryptoService`, `TradingViewService`, dan `AdvancedAnalyzer`. Service lain belum.)_
   - Saat ini: beberapa log memakai `[AdvancedAnalyzer]`, beberapa `[PublicCryptoService]`, dll.
   - Standard baru: `[SVC:NamaService] [ACTION] detail`
   - Contoh: `[SVC:PublicCrypto] [FETCH] XRPUSDT klines 4h limit=100 → 56 candles in 320ms`
