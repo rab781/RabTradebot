@@ -31,6 +31,15 @@ export function resolveCandleLimit(interval: string, requested?: number): number
     return Math.max(1, Math.min(Math.floor(base), BINANCE_MAX_KLINES));
 }
 
+/**
+ * A kline whose close time is still in the future is the candle being formed right now.
+ * Its OHLC changes on every tick, so analysis must not treat it as a finished bar.
+ * Rows without a close time are kept as they are.
+ */
+export function dropUnclosedCandles(rows: any[], now: number = Date.now()): any[] {
+    return rows.filter((row) => !(Array.isArray(row) && row.length > 6 && Number(row[6]) >= now));
+}
+
 export class PublicCryptoService {
     private readonly BASE_URL: string;
     /** F9-12: candles are cached per symbol/interval/limit with a per-interval TTL. */
@@ -144,9 +153,11 @@ export class PublicCryptoService {
             if (response.data.length < limit * 0.8) {
                 logger.warn(`[PublicCryptoService] Short candle response for ${symbol} ${interval}: got ${response.data.length} of requested ${limit}`);
             }
-            this.candleCache.set(cacheKey, response.data, candleTtlMs(interval));
+            // The newest kline is usually still forming; keep only finished candles.
+            const closed = dropUnclosedCandles(response.data);
+            this.candleCache.set(cacheKey, closed, candleTtlMs(interval));
             logger.info(svcLine('PublicCrypto', 'CACHE_SET', cacheKey));
-            return response.data;
+            return closed;
         } catch (error: any) {
             logger.error({ err: error.message }, `[PublicCryptoService] Error fetching candlestick data for ${symbol}:`);
             

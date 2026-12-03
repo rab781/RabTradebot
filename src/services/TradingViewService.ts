@@ -3,6 +3,7 @@ import { resolveBinanceEndpoints } from './binanceEndpoints';
 import { ProviderCircuitBreaker, ProviderCircuitSnapshot, CircuitState } from './providerCircuitBreaker';
 import * as https from 'https';
 import { DataFrame } from '../types/dataframe';
+import { dropUnclosedCandles } from './publicCryptoService';
 import { logger } from '../utils/logger';
 
 /**
@@ -447,7 +448,8 @@ export class TradingViewService {
             volume: number;
         }
 
-        const data: BinanceKlineData[] = response.data.map((kline: any[]) => ({
+        // The newest kline is usually still forming; keep only finished candles.
+        const data: BinanceKlineData[] = dropUnclosedCandles(response.data).map((kline: any[]) => ({
             date: new Date(kline[0]),
             open: parseFloat(kline[1]),
             high: parseFloat(kline[2]),

@@ -303,9 +303,10 @@ export class ImageChartService {
         return levels;
     }
 
+    /** Labels are UTC, the same clock Binance uses for candle open times. */
     private formatDate(timestamp: number): string {
         const d = new Date(timestamp);
-        return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${d.getMinutes().toString().padStart(2, '0')}`;
+        return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${d.getUTCHours()}:${d.getUTCMinutes().toString().padStart(2, '0')}`;
     }
 
     async generateCandlestickChart(
@@ -580,6 +581,7 @@ export class ImageChartService {
                 scales: {
                     x: {
                         display: true,
+                        title: { display: true, text: 'Time (UTC)', color: '#888' },
                         ticks: { color: '#888', maxRotation: 45, autoSkip: false },
                         grid: { color: 'rgba(255, 255, 255, 0.05)' }
                     },

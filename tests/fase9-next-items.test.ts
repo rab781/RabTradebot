@@ -1,6 +1,7 @@
 import { selectStableParams } from '../src/services/strategyOptimizer';
 import { coingeckoIdFor, COINGECKO_INTERVAL_DAYS } from '../src/services/TradingViewService';
 import { MIN_CHART_CANDLES } from '../src/services/imageChartService';
+import { dropUnclosedCandles } from '../src/services/publicCryptoService';
 
 describe('F5-2 stable parameter selection', () => {
     test('picks the candidate with the highest mean score across windows', () => {
@@ -44,6 +45,22 @@ describe('F9-8 CoinGecko provider', () => {
 
     test('serves only 4h, because the free OHLC endpoint has no clean daily granularity', () => {
         expect(Object.keys(COINGECKO_INTERVAL_DAYS)).toEqual(['4h']);
+    });
+});
+
+describe('candle close filter', () => {
+    const now = Date.UTC(2026, 11, 3, 12, 0);
+    const closed = [0, 1, 2].map((i) => [Date.UTC(2026, 11, 2, 4 * i), '1', '2', '0.5', '1.5', '10', Date.UTC(2026, 11, 2, 4 * i + 3, 59, 59, 999)]);
+    const forming = [Date.UTC(2026, 11, 3, 8), '1', '2', '0.5', '1.5', '10', Date.UTC(2026, 11, 3, 11, 59, 59, 999) + 60 * 60 * 1000];
+
+    test('removes the candle whose close time is still in the future', () => {
+        const out = dropUnclosedCandles([...closed, forming], now);
+        expect(out).toHaveLength(3);
+        expect(out).toEqual(closed);
+    });
+
+    test('keeps rows that carry no close time', () => {
+        expect(dropUnclosedCandles([[1, '1', '1', '1', '1']], now)).toHaveLength(1);
     });
 });
 
