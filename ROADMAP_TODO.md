@@ -815,7 +815,7 @@
   - Format pesan: `{ type: 'ticker', symbol, price, change24h, volume }`
   - Auto-subscribe ke symbol yang diminta client
 
-- [ ] **[F8-9]** Implementasi auth middleware sederhana
+- [x] **[F8-9]** Implementasi auth middleware sederhana _(Selesai 2026-12-03: `POST /api/auth/token` dengan `{userId, secret}`, JWT HS256 24 jam, semua `/api/*` lain wajib Bearer. Konfigurasi: `API_LOGIN_SECRET`, `API_JWT_SECRET`, dan `ADMIN_CHAT_ID`. Tanpa dua secret, auth gagal tertutup dengan 503. Diuji live.)_
   - Route `/api/auth/token` — input: Telegram `user_id` + secret key
   - Return JWT token (expire 24 jam)
   - Semua `/api/*` route wajib valid JWT di header `Authorization: Bearer <token>`

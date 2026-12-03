@@ -16,6 +16,7 @@ import { withLogContext } from './utils/logger';
 import { tradingApplicationService } from './services/tradingApplicationService';
 import { PublicCryptoService } from './services/publicCryptoService';
 import { createApiRouter } from './api/apiRouter';
+import { login, requireJwt } from './api/auth';
 
 const PORT = Number(process.env.WEB_PORT || 3000);
 const HOST = process.env.WEB_HOST || '0.0.0.0';
@@ -100,6 +101,24 @@ app.get('/', (req: Request, res: Response) => {
 
 // API Routes
 app.use('/api', rateLimiterMiddleware);
+
+// F8-9: login issues a 24-hour JWT. This route is registered before the JWT guard, so it stays public.
+app.post('/api/auth/token', (req: Request, res: Response) => {
+    const result = login(req.body?.userId, req.body?.secret);
+    if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+    }
+    res.json({
+        token: result.token,
+        tokenType: 'Bearer',
+        expiresAt: new Date(result.expiresAt * 1000).toISOString(),
+    });
+});
+
+// F8-9: every other /api/* route requires a valid Bearer token.
+app.use('/api', requireJwt);
+
 // F8-1: REST routes for portfolio, trades, performance, backtests and signals (src/api/apiRouter.ts).
 app.use('/api', createApiRouter());
 
