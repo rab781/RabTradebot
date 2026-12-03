@@ -18,6 +18,9 @@ export const ADAPTIVE_CANDLE_LIMITS: Record<string, number> = {
 
 export const TICKER_TTL_MS = 60 * 1000;
 
+/** F9-12: recent trades change every second, so they are kept for 30 seconds. */
+export const TRADES_TTL_MS = 30 * 1000;
+
 /** Binance refuses requests above this many klines. */
 export const BINANCE_MAX_KLINES = 1000;
 
@@ -46,6 +49,8 @@ export class PublicCryptoService {
     private readonly candleCache = new TtlCache<any[]>();
     /** F9-12: 24hr tickers are cached for TICKER_TTL_MS. */
     private readonly tickerCache = new TtlCache<any>();
+    /** F9-12: recent trades are cached per symbol and limit for TRADES_TTL_MS. */
+    private readonly tradesCache = new TtlCache<any[]>();
     /** Every live instance, so /healthcheck can report process-wide cache use. */
     private static readonly liveInstances = new Set<PublicCryptoService>();
     private readonly insecureAgent = new https.Agent({ rejectUnauthorized: false });
@@ -178,7 +183,8 @@ export class PublicCryptoService {
         const prefix = symbol ? `${symbol.toUpperCase()}|` : '';
         const candles = this.candleCache.clearMatching((key) => key.startsWith(prefix));
         const tickers = this.tickerCache.clearMatching((key) => key.startsWith(prefix));
-        return candles + tickers;
+        const trades = this.tradesCache.clearMatching((key) => key.startsWith(prefix));
+        return candles + tickers + trades;
     }
 
     async get24hrTicker(symbol: string): Promise<any> {
@@ -213,9 +219,16 @@ export class PublicCryptoService {
     }
 
     async getRecentTrades(symbol: string, limit: number = 500): Promise<any[]> {
+        const cacheKey = `${symbol}|trades|${limit}`;
+        const cached = this.tradesCache.get(cacheKey);
+        if (cached) {
+            logger.info(svcLine('PublicCrypto', 'CACHE_HIT', cacheKey));
+            return cached;
+        }
+
         try {
             logger.info(`[PublicCryptoService] Fetching recent trades for ${symbol} (limit: ${limit})`);
-            
+
             const response = await this.getWithTlsFallback(`${this.BASE_URL}/trades`, {
                 params: {
                     symbol,
@@ -225,6 +238,7 @@ export class PublicCryptoService {
             });
 
             logger.info(`[PublicCryptoService] Successfully fetched ${response.data.length} trades for ${symbol}`);
+            this.tradesCache.set(cacheKey, response.data, TRADES_TTL_MS);
             return response.data;
         } catch (error: any) {
             logger.error({ err: error.message }, `[PublicCryptoService] Error fetching trades for ${symbol}:`);

@@ -1,7 +1,23 @@
 import { selectStableParams } from '../src/services/strategyOptimizer';
 import { coingeckoIdFor, COINGECKO_INTERVAL_DAYS } from '../src/services/TradingViewService';
 import { MIN_CHART_CANDLES } from '../src/services/imageChartService';
-import { dropUnclosedCandles } from '../src/services/publicCryptoService';
+import axios from 'axios';
+import { dropUnclosedCandles, PublicCryptoService, TRADES_TTL_MS } from '../src/services/publicCryptoService';
+
+jest.mock('axios');
+
+describe('F9-12 recent trades cache', () => {
+    test('a second call within the TTL does not hit Binance again', async () => {
+        const get = jest.fn().mockResolvedValue({ data: [{ id: 1, price: '0.9' }] });
+        (axios as any).get = get;
+        const svc = new PublicCryptoService();
+        const first = await svc.getRecentTrades('XRPUSDT', 500);
+        const second = await svc.getRecentTrades('XRPUSDT', 500);
+        expect(first).toEqual(second);
+        expect(get).toHaveBeenCalledTimes(1);
+        expect(TRADES_TTL_MS).toBe(30000);
+    });
+});
 
 describe('F5-2 stable parameter selection', () => {
     test('picks the candidate with the highest mean score across windows', () => {

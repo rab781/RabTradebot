@@ -14,6 +14,7 @@ import BotStateManager from './services/botStateManager';
 import { healthMonitor } from './services/healthMonitor';
 import { withLogContext } from './utils/logger';
 import { tradingApplicationService } from './services/tradingApplicationService';
+import { PublicCryptoService } from './services/publicCryptoService';
 
 const PORT = Number(process.env.WEB_PORT || 3000);
 const HOST = process.env.WEB_HOST || '0.0.0.0';
@@ -142,6 +143,38 @@ app.get('/api/signals', (req: Request, res: Response) => {
     } catch (error: any) {
         withLogContext({ service: 'webServer' }).error(`Signals API error: ${error.message}`);
         res.status(500).json({ error: 'An internal server error occurred' });
+    }
+});
+
+// F8-7: 24h ticker from Binance public data (cached for 60 seconds by PublicCryptoService).
+const marketTickerSource = new PublicCryptoService();
+app.get('/api/market/ticker', async (req: Request, res: Response) => {
+    const symbol = String(req.query.symbol || '').trim().toUpperCase();
+    if (!/^[A-Z0-9]{2,20}$/.test(symbol)) {
+        res.status(400).json({ error: 'symbol query parameter is required, e.g. ?symbol=BTCUSDT' });
+        return;
+    }
+    try {
+        const t = await marketTickerSource.get24hrTicker(symbol);
+        res.json({
+            symbol,
+            lastPrice: Number(t.lastPrice),
+            priceChangePercent: Number(t.priceChangePercent),
+            highPrice: Number(t.highPrice),
+            lowPrice: Number(t.lowPrice),
+            volume: Number(t.volume),
+            quoteVolume: Number(t.quoteVolume),
+            fetchedAt: new Date().toISOString(),
+            source: 'binance-public',
+        });
+    } catch (error: any) {
+        const message = String(error?.message || '');
+        if (message.includes('Invalid symbol')) {
+            res.status(404).json({ error: `Unknown symbol: ${symbol}` });
+            return;
+        }
+        withLogContext({ service: 'webServer' }).error(`Market ticker API error: ${message}`);
+        res.status(502).json({ error: 'Market data is unavailable right now' });
     }
 });
 

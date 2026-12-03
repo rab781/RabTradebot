@@ -806,7 +806,7 @@
   - Return: riwayat sinyal terbaru dari `AgentAnalysisLog` (jika Fase 7 aktif) atau dari `SignalResult` log
   - Field: `timestamp, symbol, action, confidence, reasoning`
 
-- [ ] **[F8-7]** Implementasi `GET /api/market/ticker?symbol=X`
+- [x] **[F8-7]** Implementasi `GET /api/market/ticker?symbol=X` _(Selesai 2026-12-03: ticker 24 jam dari Binance public data, cache 60 detik. 400 jika symbol kosong, 404 jika symbol tidak dikenal, 502 jika data tidak tersedia. Diverifikasi live untuk XRPUSDT.)_
   - Return: harga real-time dari cache WebSocket
   - Jika WS tidak aktif, fallback ke `getCurrentPrice()` REST
 
@@ -1077,7 +1077,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
 
 ### 9.4 Fix: In-Memory Response Cache
 
-- [ ] **[F9-12]** Implementasi TTL cache untuk data market yang mahal di-fetch
+- [x] **[F9-12]** Implementasi TTL cache untuk data market yang mahal di-fetch _(Selesai 2026-12-03: candle, ticker 60 detik, dan recent trades 30 detik; `/clearcache` membersihkan ketiganya.)_
   - Buat `src/services/marketDataCache.ts`
   - Gunakan simple `Map<string, { data: any; expiry: number }>` (tidak perlu Redis untuk tahap ini)
   - TTL defaults:
@@ -1094,7 +1094,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
   - Setelah fetch sukses → simpan ke cache + log `[Cache SET]`
   - Kalkulasi hit rate per session: tampilkan di `/healthcheck` sebagai `cache_hit_rate: X%`
 
-- [ ] **[F9-14]** Integrasikan cache ke `advancedAnalyzer.ts` — _Sebagian: candle lewat cache; `analyzeMultipleTimeframes` masih memanggil Binance langsung._
+- [x] **[F9-14]** Integrasikan cache ke `advancedAnalyzer.ts` _(Selesai 2026-12-03: `analyzeMultipleTimeframes` memakai jalur candle ber-cache; API private hanya cadangan.)_
   - Semua call ke `getCandlestickData()` dan `get24hrTicker()` harus melalui cache
   - Hindari redundant fetch untuk symbol yang sama dalam satu analisis run
 

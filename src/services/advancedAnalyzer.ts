@@ -262,9 +262,15 @@ export class AdvancedAnalyzer {
                     logger.info(
                         `[AdvancedAnalyzer] Analyzing ${timeframe} timeframe for ${symbol}`
                     );
-                    const candles = await this.retryApiCall(async () => {
-                        return await this.binance.candlesticks(symbol, timeframe, { limit: 30 });
-                    });
+                    // F9-14: public cached path first; the private API is only a fallback.
+                    let candles: any[];
+                    try {
+                        candles = await this.publicService.getCandlestickData(symbol, timeframe, 30);
+                    } catch (publicError) {
+                        candles = await this.retryApiCall(async () => {
+                            return await this.binance.candlesticks(symbol, timeframe, { limit: 30 });
+                        });
+                    }
                     const trend = this.determineTrend(candles);
                     return `${timeframe}: ${trend}\n`;
                 })
