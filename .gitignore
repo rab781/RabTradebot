@@ -193,3 +193,4 @@ coverage/
 # pnpm-lock.yaml
 
 /src/generated/prisma
+!docs/API_REFERENCE.md
