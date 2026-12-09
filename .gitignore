@@ -181,7 +181,7 @@ config/local.json
 config/production.json
 
 # Generated documentation
-docs/
+docs/*
 
 # Test coverage
 coverage/
@@ -193,3 +193,4 @@ coverage/
 # pnpm-lock.yaml
 
 /src/generated/prisma
+!docs/API_REFERENCE.md
