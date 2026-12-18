@@ -14,6 +14,10 @@ import {
     binanceRestOperationalState,
     BinanceRestOperationalStatePort,
 } from './binanceRestOperationalState';
+import { LiveRiskGuard, liveRiskGuard } from './liveRiskGuard';
+
+/** Statuses after which a trade holds no exposure the bot may sell. */
+const TERMINAL_TRADE_STATUSES = new Set(['CLOSED', 'CANCELLED', 'CANCELED']);
 
 export interface RiskParams {
     riskPerTrade: number;     // 0.01 = 1%
@@ -57,11 +61,14 @@ export class RealTradingEngine {
     private notifier?: LiveNotifier;
     private startupRecoveryRequired = false;
     private startupRecoveryComplete = true;
+    /** Trades with an exit being submitted right now; blocks a second SELL. */
+    private readonly exitsInFlight = new Set<string>();
 
     constructor(
         notifier?: LiveNotifier,
         private readonly executionRouter: Pick<ExecutionRouter, 'executeMarket'> = spotOnlyExecutionRouter,
         private readonly entryOperationalState?: Pick<BinanceRestOperationalStatePort, 'getEntryGate'>,
+        private readonly riskGuard?: Pick<LiveRiskGuard, 'assertEntryAllowed'>,
     ) {
         this.notifier = notifier;
     }
@@ -139,6 +146,13 @@ export class RealTradingEngine {
         const usdtBalance = this.findUsdtBalance(balances);
         if (usdtBalance <= 0) {
             throw new Error('Insufficient USDT balance');
+        }
+
+        // Daily-loss limit, circuit breaker and kill switch. Fails closed: if
+        // equity cannot be measured, the entry is not placed.
+        if (this.riskGuard) {
+            const equity = await this.computeAccountEquity(userId, balances);
+            await this.riskGuard.assertEntryAllowed(userId, equity);
         }
 
         const side: 'BUY' = 'BUY';
@@ -296,8 +310,26 @@ export class RealTradingEngine {
         };
     }
 
+    /**
+     * Closes a live Spot position with a MARKET SELL.
+     *
+     * Not blocked by the startup recovery gate: reducing exposure must keep
+     * working even when an unrelated pending order cannot be reconciled.
+     * Trades with their own unresolved order are rejected below by status.
+     */
     async executeExit(tradeId: string, reason: string): Promise<ExitResult> {
-        this.assertStartupRecoveryReady();
+        if (this.exitsInFlight.has(tradeId)) {
+            throw new Error(`Exit already in progress for trade ${tradeId}; refusing a second SELL.`);
+        }
+        this.exitsInFlight.add(tradeId);
+        try {
+            return await this.executeExitOnce(tradeId, reason);
+        } finally {
+            this.exitsInFlight.delete(tradeId);
+        }
+    }
+
+    private async executeExitOnce(tradeId: string, reason: string): Promise<ExitResult> {
         const trade = await db.getTradeById(tradeId);
         if (!trade) {
             throw new Error(`Trade not found: ${tradeId}`);
@@ -305,6 +337,13 @@ export class RealTradingEngine {
 
         const userId = trade.userId;
         const symbol = trade.symbol.toUpperCase();
+
+        if (trade.status && TERMINAL_TRADE_STATUSES.has(String(trade.status).toUpperCase())) {
+            throw new Error(`Trade ${trade.id} is already ${trade.status}; refusing to submit another SELL.`);
+        }
+        if (!(Number(trade.quantity) > 0)) {
+            throw new Error(`Trade ${trade.id} has no open quantity; nothing to sell.`);
+        }
 
         const metadata = this.parseTags(trade.tags);
         if (trade.status === 'LIVE_EXIT_PENDING_RECONCILIATION') {
@@ -362,9 +401,35 @@ export class RealTradingEngine {
         }
 
         const rules = await binanceOrderService.getSymbolInfo(symbol);
-        const quantity = binanceOrderService.roundToStepSize(trade.quantity, rules.stepSize);
+
+        // The recorded quantity is Binance's gross executedQty. When the BUY fee
+        // was charged in the base asset, the account holds less than that, and a
+        // SELL of the full amount is rejected. Sell what is actually free (read
+        // after the protective orders above released their locked balance), but
+        // never more than this trade owns.
+        const freeBase = this.findFreeBalance(
+            await binanceOrderService.getAccountBalance(),
+            instrument.baseAsset,
+        );
+        const sellableQuantity = Math.min(trade.quantity, freeBase);
+        if (!(sellableQuantity > 0)) {
+            throw new Error(
+                `No free ${instrument.baseAsset} to close trade ${trade.id} (tracked=${trade.quantity}, free=${freeBase}).`,
+            );
+        }
+        const quantity = binanceOrderService.roundToStepSize(sellableQuantity, rules.stepSize);
         if (quantity < rules.minQty) {
             throw new Error(`Rounded quantity below minQty for exit (${quantity} < ${rules.minQty})`);
+        }
+        if (sellableQuantity < trade.quantity) {
+            await db.logError({
+                level: 'WARN',
+                source: 'realTradingEngine.executeExit',
+                message: `Exit quantity capped to free ${instrument.baseAsset} for ${symbol}: tracked=${trade.quantity}, free=${freeBase}, selling=${quantity}`,
+                userId,
+                symbol,
+                metadata: { tradeId: trade.id, trackedQuantity: trade.quantity, freeBase, quantity },
+            });
         }
 
         const execution = await this.executionRouter.executeMarket({
@@ -1041,6 +1106,43 @@ export class RealTradingEngine {
         return parseFloat(usdt.free || '0');
     }
 
+    private findFreeBalance(balances: Array<{ asset: string; free: string; locked: string }>, asset: string): number {
+        const wanted = asset.toUpperCase();
+        const entry = (balances || []).find((b) => String(b.asset).toUpperCase() === wanted);
+        const free = Number(entry?.free ?? 0);
+        return Number.isFinite(free) && free > 0 ? free : 0;
+    }
+
+    /**
+     * Mark-to-market equity: USDT (free + locked) plus the current value of
+     * this user's open live positions. Throws when a position has no price, so
+     * the risk check fails closed instead of under-counting.
+     */
+    private async computeAccountEquity(
+        userId: number,
+        balances: Array<{ asset: string; free: string; locked: string }>,
+    ): Promise<number> {
+        const usdt = balances
+            .filter((b) => b.asset === 'USDT')
+            .reduce((sum, b) => sum + (Number(b.free) || 0) + (Number(b.locked) || 0), 0);
+
+        const openTrades = await db.getOpenLiveTrades(userId);
+        if (openTrades.length === 0) return usdt;
+
+        const prices = await binanceOrderService.getAllPrices();
+        let positionsValue = 0;
+        for (const trade of openTrades) {
+            const quantity = Number(trade.quantity);
+            if (!(quantity > 0)) continue;
+            const price = prices[trade.symbol.toUpperCase()];
+            if (!(price > 0)) {
+                throw new Error(`Cannot value open position ${trade.symbol} for the risk check: no price.`);
+            }
+            positionsValue += quantity * price;
+        }
+        return usdt + positionsValue;
+    }
+
     private resolveStopLoss(signal: SignalResult, side: 'BUY' | 'SELL', currentPrice: number, fallbackPct: number): number {
         if (signal.stopLoss > 0) return signal.stopLoss;
         if (side === 'BUY') {
@@ -1088,4 +1190,5 @@ export const realTradingEngine = new RealTradingEngine(
     undefined,
     spotOnlyExecutionRouter,
     binanceRestOperationalState,
+    liveRiskGuard,
 );

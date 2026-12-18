@@ -364,6 +364,11 @@ describe('B4.2-R - live Spot reconciliation and recovery', () => {
                 protectiveOrderIds: [],
             }),
         });
+        // The exit sells only base asset that is actually free in the account.
+        (binanceOrderService.getAccountBalance as jest.Mock).mockResolvedValue([
+            { asset: 'USDT', free: '1000', locked: '0' },
+            { asset: 'BTC', free: '0.006', locked: '0' },
+        ]);
         const executeMarket = jest.fn().mockResolvedValue(fill({
             side: 'SELL',
             reduceOnly: true,

@@ -33,6 +33,7 @@ import { BinanceService } from './services/binanceService';
 import { binanceOrderService } from './services/binanceOrderService';
 import { realTradingEngine, RiskParams } from './services/realTradingEngine';
 import { riskMonitorLoop } from './services/riskMonitorLoop';
+import { liveRiskGuard } from './services/liveRiskGuard';
 import { connectionManager } from './services/connectionManager';
 import { spotMicrostructureRuntimeRegistry } from './services/marketData/spotMicrostructureRuntimeService';
 import { spotLiveEntryGateService } from './services/spotLiveEntryGateService';
@@ -371,6 +372,13 @@ riskMonitorLoop.setNotifier(async (message, dbUserId) => {
 async function executeLiveSignal(userDbId: number, symbol: string, strategyToUse: IStrategy): Promise<void> {
   const openTrades = await db.getOpenLiveTrades(userDbId, symbol);
   if (openTrades.length > 0) {
+    return;
+  }
+
+  // Daily-loss halt, circuit breaker or kill switch: skip quietly. The halt was
+  // announced once when it started; repeating it every interval is noise.
+  const activeHalt = await liveRiskGuard.getActiveHalt(userDbId);
+  if (activeHalt) {
     return;
   }
 
@@ -1062,6 +1070,9 @@ This bot now includes powerful freqtrade-inspired features:
 /papertrade [symbol] - Start paper trading
 /livetrade start [symbol] confirm - Start live trading (real funds)
 /livetrade stop - Stop live trading
+/livetrade kill - Kill switch: stop, close all live positions
+/livetrade resume - Lift a halt and reset risk baselines
+/livetrade status - Show risk limits and halt state
 /stoptrading - Stop paper trading
 /portfolio - View paper trading portfolio
 /performance - View trading performance
@@ -1128,6 +1139,9 @@ bot.command('help', (ctx) => {
 /papertrade [symbol] - Start paper trading simulation
 /livetrade start [symbol] confirm - Start live trading (real funds)
 /livetrade stop - Stop live trading
+/livetrade kill - Kill switch: stop, close all live positions
+/livetrade resume - Lift a halt and reset risk baselines
+/livetrade status - Show risk limits and halt state
 /stoptrading - Stop current paper trading session
 /portfolio - View current positions and balance
 /performance - Detailed performance metrics
@@ -3635,9 +3649,64 @@ bot.command('livetrade', async (ctx) => {
   const action = (args[0] || '').toLowerCase();
   const session = getUserSession(ctx.message.from.id);
 
-  if (!action || !['start', 'stop'].includes(action)) {
+  if (!action || !['start', 'stop', 'kill', 'resume', 'status'].includes(action)) {
     return ctx.reply(
-      'Usage:\n/livetrade start <symbol> confirm\n/livetrade stop\n\nContoh: /livetrade start BTCUSDT confirm'
+      'Usage:\n/livetrade start <symbol> confirm\n/livetrade stop\n/livetrade kill\n/livetrade resume\n/livetrade status\n\nContoh: /livetrade start BTCUSDT confirm'
+    );
+  }
+
+  if (action === 'status' || action === 'resume' || action === 'kill') {
+    const user = await ensureUser(ctx);
+    if (!user) return ctx.reply('❌ Gagal menyiapkan user session.');
+
+    if (action === 'status') {
+      const limits = liveRiskGuard.getLimits();
+      const halt = await liveRiskGuard.getActiveHalt(user.id);
+      const haltText = halt
+        ? `⛔ HALT: ${halt.reason}${halt.detail ? ` (${halt.detail})` : ''}\nSejak: ${halt.at}\nSampai: ${halt.until ?? '/livetrade resume'}`
+        : '✅ Tidak ada halt. Entry baru diizinkan.';
+      return ctx.reply(
+        `🛡️ Risk status\n` +
+          `Batas rugi harian: ${(limits.maxDailyLossPct * 100).toFixed(1)}%\n` +
+          `Circuit breaker (drawdown): ${(limits.maxDrawdownPct * 100).toFixed(1)}%\n` +
+          `Sesi live: ${session.liveTrading?.active ? session.liveTrading.symbol : 'tidak aktif'}\n\n` +
+          haltText
+      );
+    }
+
+    if (action === 'resume') {
+      await liveRiskGuard.resume(user.id);
+      return ctx.reply(
+        '✅ Halt dicabut. Baseline peak dan harian di-reset ke equity berikutnya.\n' +
+          'Sesi live tidak dijalankan otomatis: gunakan /livetrade start <symbol> confirm.'
+      );
+    }
+
+    // Kill switch: halt first so no new entry can slip in, then stop the
+    // session and close every live position this user holds.
+    await liveRiskGuard.halt(user.id, 'kill_switch', null, 'manual /livetrade kill');
+    if (session.liveTrading?.active) {
+      stopLiveTradingSession(session.liveTrading);
+      session.liveTrading = undefined;
+    }
+    if (!binanceOrderService.isConfigured()) {
+      return ctx.reply('🛑 Kill switch aktif. Entry baru dihentikan. (Binance belum dikonfigurasi, tidak ada posisi yang ditutup.)');
+    }
+    const openTrades = await db.getOpenLiveTrades(user.id);
+    const failures: string[] = [];
+    let closed = 0;
+    for (const trade of openTrades) {
+      try {
+        await realTradingEngine.executeExit(trade.id, 'kill_switch');
+        closed += 1;
+      } catch (error) {
+        failures.push(`${trade.symbol}: ${(error as Error).message}`);
+      }
+    }
+    return ctx.reply(
+      `🛑 Kill switch aktif. Entry baru dihentikan sampai /livetrade resume.\n` +
+        `Posisi ditutup: ${closed}/${openTrades.length}` +
+        (failures.length ? `\n\n⚠️ Gagal ditutup:\n${failures.join('\n')}\nRisk monitor akan terus mencoba posisi yang tersisa sesuai SL/TP.` : '')
     );
   }
 
@@ -3682,6 +3751,14 @@ bot.command('livetrade', async (ctx) => {
     const user = await ensureUser(ctx);
     if (!user) {
       return ctx.reply('❌ Gagal menyiapkan user session.');
+    }
+
+    const activeHalt = await liveRiskGuard.getActiveHalt(user.id);
+    if (activeHalt) {
+      return ctx.reply(
+        `⛔ Live trading sedang di-halt (${activeHalt.reason}${activeHalt.detail ? `: ${activeHalt.detail}` : ''}).\n` +
+          `Cek /livetrade status. Gunakan /livetrade resume bila sudah aman.`
+      );
     }
 
     await binanceOrderService.getSymbolInfo(symbol);

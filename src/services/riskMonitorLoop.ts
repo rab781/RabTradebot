@@ -4,10 +4,17 @@ import { RealTradingEngine, realTradingEngine } from './realTradingEngine';
 import { BinanceWebSocketService, ExecutionReportData } from './binanceWebSocketService';
 import { connectionManager } from './connectionManager';
 import { withLogContext } from '../utils/logger';
+import {
+    InMemoryRiskStateStore,
+    LiveRiskGuard,
+    liveRiskGuard,
+    readLiveRiskLimits,
+} from './liveRiskGuard';
 
 export interface RiskMonitorConfig {
     pollIntervalMs: number;
     trailingStopPositive: number; // 0.01 = 1%
+    /** Drawdown limit for the default in-memory guard, used only when no guard is injected. */
     circuitBreakerDrawdownPct: number; // 0.15 = 15%
 }
 
@@ -40,7 +47,9 @@ export class RiskMonitorLoop {
     private timer: NodeJS.Timeout | null = null;
     private notifier?: RiskAlertNotifier;
     private trailState = new Map<string, TrailState>();
-    private baselineEquityByUser = new Map<number, number>();
+    private readonly riskGuard: Pick<LiveRiskGuard, 'evaluate'>;
+    /** setInterval does not wait for an async tick; this stops two from overlapping. */
+    private tickInFlight = false;
     private lastReconciliationSweepAt = 0;
     private readonly reconciliationSweepIntervalMs = 15_000;
 
@@ -56,6 +65,7 @@ export class RiskMonitorLoop {
         config?: Partial<RiskMonitorConfig>,
         notifier?: RiskAlertNotifier,
         wsService?: BinanceWebSocketService,
+        riskGuard?: Pick<LiveRiskGuard, 'evaluate'>,
     ) {
         this.engine = engine;
         this.notifier = notifier;
@@ -66,6 +76,10 @@ export class RiskMonitorLoop {
             circuitBreakerDrawdownPct: 0.15,
             ...config,
         };
+        this.riskGuard = riskGuard ?? new LiveRiskGuard(new InMemoryRiskStateStore(), {
+            maxDailyLossPct: readLiveRiskLimits().maxDailyLossPct,
+            maxDrawdownPct: this.config.circuitBreakerDrawdownPct,
+        });
     }
 
     setNotifier(notifier: RiskAlertNotifier): void {
@@ -287,7 +301,19 @@ export class RiskMonitorLoop {
 
     private async tick(): Promise<void> {
         if (!this.isRunning) return;
+        // A slow tick (Binance retries, rate limiting) can outlast the poll
+        // interval. A second concurrent tick would see the same open trade and
+        // submit a second SELL, so skip instead.
+        if (this.tickInFlight) return;
+        this.tickInFlight = true;
+        try {
+            await this.runTick();
+        } finally {
+            this.tickInFlight = false;
+        }
+    }
 
+    private async runTick(): Promise<void> {
         // REST fallback for missed WS events / process restarts. Keep this slower
         // than the price-risk loop to avoid unnecessary USER_DATA weight.
         if (Date.now() - this.lastReconciliationSweepAt >= this.reconciliationSweepIntervalMs) {
@@ -318,6 +344,11 @@ export class RiskMonitorLoop {
         // OPTIMIZATION: Fetch all prices once to avoid N+1 API calls for open trades
         const allPrices = await binanceOrderService.getAllPrices();
 
+        // Users whose balances are moving this tick because an exit was sent.
+        // Their equity is skipped until the next tick so a just-sold position is
+        // not counted twice (in USDT and as a position).
+        const usersWithExits = new Set<number>();
+
         for (const trade of openTrades) {
             const symbol = trade.symbol.toUpperCase();
             const currentPrice = allPrices[symbol];
@@ -336,11 +367,37 @@ export class RiskMonitorLoop {
             const isPendingExecution = trade.status === 'LIVE_ENTRY_PENDING_RECONCILIATION'
                 || trade.status === 'LIVE_EXIT_PENDING_RECONCILIATION';
 
-            if (!isPendingExecution) {
+            if (isPendingExecution) continue;
+
+            // One failing trade must not stop risk checks for the others.
+            try {
                 await this.updateTrailingStop(trade, currentPrice);
-                await this.evaluateExitTriggers(trade, currentPrice);
+                const exitSent = await this.evaluateExitTriggers(trade, currentPrice);
+                if (exitSent) usersWithExits.add(trade.userId);
+            } catch (error) {
+                usersWithExits.add(trade.userId);
+                withLogContext({ service: 'riskMonitorLoop', symbol }).error(
+                    { err: error, tradeId: trade.id },
+                    'Risk check failed for trade; continuing with the rest',
+                );
             }
-            await this.evaluateCircuitBreaker(trade.userId);
+        }
+
+        const userIds = [...new Set<number>(openTrades.map((t: any) => t.userId))];
+        for (const userId of userIds) {
+            if (usersWithExits.has(userId)) continue;
+            try {
+                await this.evaluateAccountRisk(
+                    userId,
+                    openTrades.filter((t: any) => t.userId === userId),
+                    allPrices,
+                );
+            } catch (error) {
+                withLogContext({ service: 'riskMonitorLoop', userId }).error(
+                    { err: error },
+                    'Account risk evaluation failed',
+                );
+            }
         }
     }
 
@@ -407,7 +464,8 @@ export class RiskMonitorLoop {
         this.trailState.set(tradeKey, state);
     }
 
-    private async evaluateExitTriggers(trade: any, currentPrice: number): Promise<void> {
+    /** Returns true when an exit was sent for this trade. */
+    private async evaluateExitTriggers(trade: any, currentPrice: number): Promise<boolean> {
         const side = trade.side === 'SELL' || trade.side === 'SHORT' ? 'short' : 'long';
         const stopLoss = trade.stopLoss ?? 0;
         const takeProfit = trade.takeProfit ?? 0;
@@ -437,7 +495,7 @@ export class RiskMonitorLoop {
             await this.engine.executeExit(trade.id, 'stop_loss_triggered');
             await this.notify(`🛑 Stop loss triggered for ${trade.symbol} @ ${currentPrice.toFixed(4)}`, trade.userId);
             this.trailState.delete(trade.id);
-            return;
+            return true;
         }
 
         if (takeProfitTriggered) {
@@ -457,64 +515,101 @@ export class RiskMonitorLoop {
             await this.engine.executeExit(trade.id, 'take_profit_triggered');
             await this.notify(`🎯 Take profit reached for ${trade.symbol} @ ${currentPrice.toFixed(4)}`, trade.userId);
             this.trailState.delete(trade.id);
+            return true;
         }
+        return false;
     }
 
-    private async evaluateCircuitBreaker(userId: number): Promise<void> {
-        const balances = await binanceOrderService.getAccountBalance();
-        const usdtBalance = balances
-            .filter((b) => b.asset === 'USDT')
-            .reduce((sum, b) => sum + parseFloat(b.free || '0') + parseFloat(b.locked || '0'), 0);
-
-        if (usdtBalance <= 0) return;
-
-        if (!this.baselineEquityByUser.has(userId)) {
-            this.baselineEquityByUser.set(userId, usdtBalance);
-            return;
+    /**
+     * Daily-loss limit and circuit breaker on mark-to-market equity (USDT plus
+     * open positions at current prices). The guard persists its state and halts
+     * new entries; this loop also closes open positions while the drawdown limit
+     * stays breached.
+     */
+    private async evaluateAccountRisk(
+        userId: number,
+        userTrades: any[],
+        prices: Record<string, number>,
+    ): Promise<void> {
+        let positionsValue = 0;
+        for (const trade of userTrades) {
+            const quantity = Number(trade.quantity ?? 0);
+            if (!(quantity > 0)) continue;
+            const price = prices[String(trade.symbol).toUpperCase()];
+            if (!(price > 0)) {
+                // Valuing the position at zero would fake a loss and could trip
+                // the breaker; wait for a tick with a price instead.
+                withLogContext({ service: 'riskMonitorLoop', userId, symbol: trade.symbol }).warn(
+                    'No price for an open position; account risk check skipped this tick',
+                );
+                return;
+            }
+            positionsValue += quantity * price;
         }
 
-        const baseline = this.baselineEquityByUser.get(userId)!;
-        const drawdownPct = baseline > 0 ? (baseline - usdtBalance) / baseline : 0;
+        const balances = await binanceOrderService.getAccountBalance();
+        const usdt = balances
+            .filter((b) => b.asset === 'USDT')
+            .reduce((sum, b) => sum + (Number(b.free) || 0) + (Number(b.locked) || 0), 0);
+        const equity = usdt + positionsValue;
+        if (!(equity > 0)) return;
 
-        if (drawdownPct < this.config.circuitBreakerDrawdownPct) return;
+        const evaluation = await this.riskGuard.evaluate(userId, equity);
+
+        if (evaluation.newlyHalted && evaluation.halt?.reason === 'daily_loss') {
+            await this.notify(
+                `⛔ Batas rugi harian tercapai (${(evaluation.dailyLossPct * 100).toFixed(2)}%). ` +
+                    `Entry baru dihentikan sampai 00:00 UTC. Posisi terbuka tetap dipantau.`,
+                userId,
+            );
+            await db.logError({
+                level: 'WARN',
+                source: 'riskMonitorLoop.dailyLoss',
+                message: `Daily loss limit reached ${(evaluation.dailyLossPct * 100).toFixed(3)}%`,
+                userId,
+                metadata: { ...evaluation },
+            });
+        }
+
+        if (!evaluation.drawdownBreached) return;
+
+        if (evaluation.newlyHalted) {
+            await this.notify(
+                `🚨 CIRCUIT BREAKER aktif (drawdown ${(evaluation.drawdownPct * 100).toFixed(2)}%). ` +
+                    `Menutup semua posisi live dan menghentikan entry baru sampai /livetrade resume.`,
+                userId,
+            );
+            await db.logError({
+                level: 'WARN',
+                source: 'riskMonitorLoop.circuitBreaker',
+                message: `Circuit breaker activated drawdown=${(evaluation.drawdownPct * 100).toFixed(3)}%`,
+                userId,
+                metadata: { ...evaluation },
+            });
+        }
 
         const openTrades = await db.getOpenLiveTrades(userId);
-        if (openTrades.length === 0) return;
-
-        await this.notify(
-            `🚨 CIRCUIT BREAKER aktif (drawdown ${(drawdownPct * 100).toFixed(2)}%). Menutup semua posisi live...`,
-            userId,
-        );
-
-        await db.logError({
-            level: 'INFO',
-            source: 'riskMonitorLoop.circuitBreaker',
-            message: `Circuit breaker activated drawdown=${(drawdownPct * 100).toFixed(3)}% openTrades=${openTrades.length}`,
-            userId,
-            metadata: {
-                drawdownPct,
-                openTrades: openTrades.length,
-                baseline,
-                usdtBalance,
-            },
-        });
-
-        await Promise.all(
-            openTrades.map(async (trade: any) => {
-                try {
-                    await this.engine.executeExit(trade.id, 'circuit_breaker');
-                } catch (error) {
-                    await db.logError({
-                        level: 'ERROR',
-                        source: 'risk_monitor_loop',
-                        message: `Failed to close trade ${trade.id} during circuit breaker: ${(error as Error).message}`,
-                        userId,
-                        symbol: trade.symbol,
-                    });
-                }
-            })
-        );
+        // Sequential: each exit reads balances and submits an order.
+        for (const trade of openTrades) {
+            try {
+                await this.engine.executeExit(trade.id, 'circuit_breaker');
+            } catch (error) {
+                await db.logError({
+                    level: 'ERROR',
+                    source: 'risk_monitor_loop',
+                    message: `Failed to close trade ${trade.id} during circuit breaker: ${(error as Error).message}`,
+                    userId,
+                    symbol: trade.symbol,
+                });
+            }
+        }
     }
 }
 
-export const riskMonitorLoop = new RiskMonitorLoop(realTradingEngine);
+export const riskMonitorLoop = new RiskMonitorLoop(
+    realTradingEngine,
+    undefined,
+    undefined,
+    undefined,
+    liveRiskGuard,
+);
