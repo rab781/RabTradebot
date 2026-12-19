@@ -30,6 +30,8 @@ jest.mock('../src/services/binanceOrderService', () => ({
         getAllPrices: jest.fn(),
         roundToStepSize: jest.fn(),
         cancelOrder: jest.fn(),
+        getOrderStatus: jest.fn(),
+        placeStopLossLimitOrder: jest.fn(),
     },
 }));
 
@@ -575,5 +577,237 @@ describe('trailing stop arms only after the activation offset', () => {
         await loop.start();
         loop.stop();
         expect(db.updateTradeRisk).toHaveBeenCalledWith('trade-1', expect.objectContaining({ stopLoss: 49500 }));
+    });
+});
+
+describe('#4 exchange-side stop loss (STOP_LOSS_LIMIT on Binance)', () => {
+    const STOP_ON = { enabled: true, limitBufferPct: 0.005, minReplaceStepPct: 0.001 };
+
+    function stopOrder(overrides: Record<string, unknown> = {}) {
+        return {
+            symbol: 'BTCUSDT',
+            orderId: 555,
+            status: 'NEW',
+            executedQty: '0',
+            cummulativeQuoteQty: '0',
+            price: '48257.5',
+            origQty: '0.01',
+            type: 'STOP_LOSS_LIMIT',
+            side: 'SELL',
+            stopPrice: '48500',
+            ...overrides,
+        };
+    }
+
+    function protectedTrade(overrides: Record<string, unknown> = {}) {
+        return openTrade({
+            stopLoss: 48500,
+            tags: JSON.stringify({ product: 'SPOT', protectiveOrderIds: [555], positionInitialQuantity: 0.01 }),
+            ...overrides,
+        });
+    }
+
+    function makeEngine(executeMarket = jest.fn(), notifier?: jest.Mock, config = STOP_ON) {
+        return new RealTradingEngine(notifier, { executeMarket } as any, undefined, undefined, config);
+    }
+
+    beforeEach(() => {
+        (binanceOrderService.getAccountBalance as jest.Mock).mockResolvedValue([
+            { asset: 'USDT', free: '1000', locked: '0' },
+            { asset: 'BTC', free: '0.01', locked: '0' },
+        ]);
+        (binanceOrderService.placeStopLossLimitOrder as jest.Mock).mockResolvedValue(stopOrder({ orderId: 556 }));
+        (binanceOrderService.cancelOrder as jest.Mock).mockResolvedValue({});
+        (db.updateTradeRisk as jest.Mock).mockResolvedValue({});
+        (db.updateLiveTradeExecution as jest.Mock).mockResolvedValue({});
+    });
+
+    it('places a SELL STOP_LOSS_LIMIT at the stop loss, limit 0.5% below, and records its id', async () => {
+        (db.getTradeById as jest.Mock).mockResolvedValue(openTrade({ stopLoss: 48500 }));
+
+        const result = await makeEngine().syncProtectiveStop('trade-1');
+
+        expect(result).toEqual({ action: 'placed', orderId: 556 });
+        expect(binanceOrderService.placeStopLossLimitOrder).toHaveBeenCalledWith('BTCUSDT', 'SELL', 0.01, 48500, 48257.5);
+        const tags = JSON.parse((db.updateTradeRisk as jest.Mock).mock.calls.at(-1)[1].tags);
+        expect(tags.protectiveOrderIds).toEqual([556]);
+        expect(tags.protectiveStop).toEqual(expect.objectContaining({ stopPrice: 48500, limitPrice: 48257.5 }));
+    });
+
+    it('leaves a live stop alone when the stop loss has not moved', async () => {
+        (db.getTradeById as jest.Mock).mockResolvedValue(protectedTrade());
+        (binanceOrderService.getOrderStatus as jest.Mock).mockResolvedValue(stopOrder());
+
+        expect(await makeEngine().syncProtectiveStop('trade-1')).toEqual({ action: 'unchanged', orderId: 555 });
+        expect(binanceOrderService.cancelOrder).not.toHaveBeenCalled();
+        expect(binanceOrderService.placeStopLossLimitOrder).not.toHaveBeenCalled();
+    });
+
+    it('raises the exchange stop when the trailing stop moved up', async () => {
+        (db.getTradeById as jest.Mock).mockResolvedValue(protectedTrade({ stopLoss: 50490 }));
+        (binanceOrderService.getCurrentPrice as jest.Mock).mockResolvedValue(51000);
+        (binanceOrderService.getOrderStatus as jest.Mock)
+            .mockResolvedValueOnce(stopOrder())
+            .mockResolvedValueOnce(stopOrder({ status: 'CANCELED' }));
+
+        const result = await makeEngine().syncProtectiveStop('trade-1');
+
+        expect(result).toEqual({ action: 'replaced', orderId: 556 });
+        expect(binanceOrderService.cancelOrder).toHaveBeenCalledWith('BTCUSDT', 555);
+        expect(binanceOrderService.placeStopLossLimitOrder)
+            .toHaveBeenCalledWith('BTCUSDT', 'SELL', 0.01, 50490, 50490 * 0.995);
+    });
+
+    it('books a stop that Binance filled while the bot was away, and closes the trade', async () => {
+        const notifier = jest.fn().mockResolvedValue(undefined);
+        (db.getTradeById as jest.Mock).mockResolvedValue(protectedTrade());
+        (binanceOrderService.getOrderStatus as jest.Mock).mockResolvedValue(
+            stopOrder({ status: 'FILLED', executedQty: '0.01', cummulativeQuoteQty: '484.5' }),
+        );
+
+        const result = await makeEngine(jest.fn(), notifier).syncProtectiveStop('trade-1');
+
+        expect(result).toEqual({ action: 'filled', orderId: 555 });
+        expect(binanceOrderService.placeStopLossLimitOrder).not.toHaveBeenCalled();
+        expect(db.updateLiveTradeExecution).toHaveBeenCalledWith('trade-1', expect.objectContaining({
+            status: 'CLOSED',
+            exitPrice: 48450,
+            profit: expect.closeTo(484.5 - 500, 6),
+        }));
+        expect(notifier).toHaveBeenCalledWith(expect.stringContaining('Stop loss di Binance tereksekusi'), 1);
+    });
+
+    it('does not place a stop at or above the market price', async () => {
+        (db.getTradeById as jest.Mock).mockResolvedValue(openTrade({ stopLoss: 50000 }));
+        (binanceOrderService.getCurrentPrice as jest.Mock).mockResolvedValue(49900);
+
+        const result = await makeEngine().syncProtectiveStop('trade-1');
+
+        expect(result.action).toBe('skipped');
+        expect(binanceOrderService.placeStopLossLimitOrder).not.toHaveBeenCalled();
+    });
+
+    it('skips when the position is below Binance minNotional', async () => {
+        (db.getTradeById as jest.Mock).mockResolvedValue(openTrade({ stopLoss: 48500, quantity: 0.0001 }));
+
+        const result = await makeEngine().syncProtectiveStop('trade-1');
+
+        expect(result).toEqual(expect.objectContaining({ action: 'skipped', detail: expect.stringContaining('minNotional') }));
+        expect(binanceOrderService.placeStopLossLimitOrder).not.toHaveBeenCalled();
+    });
+
+    it('does nothing when disabled', async () => {
+        const engine = makeEngine(jest.fn(), undefined, { ...STOP_ON, enabled: false });
+        expect(await engine.syncProtectiveStop('trade-1')).toEqual({ action: 'disabled' });
+        expect(db.getTradeById).not.toHaveBeenCalled();
+    });
+
+    it('exit cancels a live stop first, then sells at market', async () => {
+        (db.getTradeById as jest.Mock).mockResolvedValue(protectedTrade());
+        (binanceOrderService.getOrderStatus as jest.Mock)
+            .mockResolvedValueOnce(stopOrder())
+            .mockResolvedValueOnce(stopOrder({ status: 'CANCELED' }));
+        const executeMarket = jest.fn().mockResolvedValue(sellFill(0.01));
+
+        await makeEngine(executeMarket).executeExit('trade-1', 'kill_switch');
+
+        expect(binanceOrderService.cancelOrder).toHaveBeenCalledWith('BTCUSDT', 555);
+        expect(executeMarket).toHaveBeenCalledTimes(1);
+    });
+
+    it('exit sends no second SELL when the exchange stop already filled', async () => {
+        (db.getTradeById as jest.Mock)
+            .mockResolvedValueOnce(protectedTrade())
+            .mockResolvedValue(protectedTrade({ status: 'CLOSED' }));
+        (binanceOrderService.getOrderStatus as jest.Mock).mockResolvedValue(
+            stopOrder({ status: 'FILLED', executedQty: '0.01', cummulativeQuoteQty: '484.5' }),
+        );
+        const executeMarket = jest.fn();
+
+        const result = await makeEngine(executeMarket).executeExit('trade-1', 'stop_loss_triggered');
+
+        expect(executeMarket).not.toHaveBeenCalled();
+        expect(binanceOrderService.cancelOrder).not.toHaveBeenCalled();
+        expect(result).toEqual(expect.objectContaining({ reason: 'exchange_stop_loss', exitPrice: 48450 }));
+    });
+
+    it('exit sells only the rest when the stop filled partly', async () => {
+        (db.getTradeById as jest.Mock)
+            .mockResolvedValueOnce(protectedTrade())
+            // After reconciliation the remainder is open again, with the fill carried.
+            .mockResolvedValue(openTrade({
+                quantity: 0.004,
+                tags: JSON.stringify({
+                    product: 'SPOT',
+                    protectiveOrderIds: [],
+                    positionInitialQuantity: 0.01,
+                    realizedExitQuantityCarry: 0.006,
+                    realizedExitQuoteCarry: 290.7,
+                }),
+            }));
+        (binanceOrderService.getOrderStatus as jest.Mock)
+            .mockResolvedValueOnce(stopOrder({ status: 'PARTIALLY_FILLED', executedQty: '0.006', cummulativeQuoteQty: '290.7' }))
+            .mockResolvedValue(stopOrder({ status: 'CANCELED', executedQty: '0.006', cummulativeQuoteQty: '290.7' }));
+        (binanceOrderService.getAccountBalance as jest.Mock).mockResolvedValue([
+            { asset: 'BTC', free: '0.004', locked: '0' },
+        ]);
+        const executeMarket = jest.fn().mockResolvedValue(sellFill(0.004, { cumulativeQuoteQuantity: 192 }));
+
+        await makeEngine(executeMarket).executeExit('trade-1', 'stop_loss_triggered');
+
+        expect(binanceOrderService.cancelOrder).toHaveBeenCalledWith('BTCUSDT', 555);
+        expect(executeMarket).toHaveBeenCalledTimes(1);
+        expect(executeMarket).toHaveBeenCalledWith(expect.objectContaining({ quantity: 0.004 }));
+        expect(db.updateLiveTradeExecution).toHaveBeenLastCalledWith('trade-1', expect.objectContaining({
+            status: 'CLOSED',
+            exitPrice: expect.closeTo((290.7 + 192) / 0.01, 6),
+        }));
+    });
+
+    it('a stop sync does not run while an exit for the trade is in progress', async () => {
+        (db.getTradeById as jest.Mock).mockResolvedValue(openTrade({ stopLoss: 48500 }));
+        const executeMarket = jest.fn(() => new Promise<ExecutionFill>(() => {}));
+        const engine = makeEngine(executeMarket);
+
+        void engine.executeExit('trade-1', 'kill_switch');
+        expect(await engine.syncProtectiveStop('trade-1')).toEqual({ action: 'skipped', detail: 'exit in progress' });
+        expect(binanceOrderService.placeStopLossLimitOrder).not.toHaveBeenCalled();
+    });
+
+    it('places the stop right after a live entry', async () => {
+        (binanceOrderService.getAccountBalance as jest.Mock).mockResolvedValue([
+            { asset: 'USDT', free: '1000', locked: '0' },
+            { asset: 'BTC', free: '0.003', locked: '0' },
+        ]);
+        (db.getTradeById as jest.Mock).mockResolvedValue(openTrade({ id: 'new-trade', quantity: 0.003, stopLoss: 48500 }));
+        const executeMarket = jest.fn().mockResolvedValue({
+            ...sellFill(0.003),
+            side: 'BUY',
+            reduceOnly: false,
+            orderId: 100,
+        });
+
+        await makeEngine(executeMarket).executeEntry({ userId: 1, symbol: 'BTCUSDT', signal: buySignal, strategy, riskParams });
+
+        expect(binanceOrderService.placeStopLossLimitOrder)
+            .toHaveBeenCalledWith('BTCUSDT', 'SELL', 0.003, 48500, 48500 * 0.995);
+    });
+
+    it('monitor syncs stops each sweep and skips a trade the exchange stop closed', async () => {
+        (db.getOpenLiveTrades as jest.Mock).mockResolvedValue([openTrade({ stopLoss: 49000, takeProfit: 0 })]);
+        (binanceOrderService.getAllPrices as jest.Mock).mockResolvedValue({ BTCUSDT: 48000 });
+        const executeExit = jest.fn().mockResolvedValue({});
+        const syncProtectiveStop = jest.fn().mockResolvedValue({ action: 'filled', orderId: 555 });
+        const loop = new RiskMonitorLoop({ executeExit, syncProtectiveStop } as any, {
+            pollIntervalMs: 1000,
+            trailingStopPositive: 0.01,
+            circuitBreakerDrawdownPct: 0.9,
+        });
+
+        await loop.start();
+        loop.stop();
+
+        expect(syncProtectiveStop).toHaveBeenCalledWith('trade-1');
+        expect(executeExit).not.toHaveBeenCalled();
     });
 });

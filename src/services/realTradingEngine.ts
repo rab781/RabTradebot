@@ -57,8 +57,40 @@ export interface ExitResult {
 
 export type LiveNotifier = (message: string, userId?: number) => Promise<void> | void;
 
+/** Exchange-side stop loss: a STOP_LOSS_LIMIT SELL that protects a position while the bot is down. */
+export interface ExchangeStopConfig {
+    enabled: boolean;
+    /** Limit price below the stop price, as a fraction (0.005 = 0.5%), so the order still fills in a fast move. */
+    limitBufferPct: number;
+    /** Re-place the exchange stop only when the desired stop is this much higher (0.001 = 0.1%). */
+    minReplaceStepPct: number;
+}
+
+export function readExchangeStopConfig(env: NodeJS.ProcessEnv = process.env): ExchangeStopConfig {
+    const buffer = Number(env.LIVE_STOP_LIMIT_BUFFER_PCT);
+    return {
+        enabled: String(env.LIVE_EXCHANGE_STOP_ENABLED ?? 'true').toLowerCase() !== 'false',
+        limitBufferPct: Number.isFinite(buffer) && buffer > 0 && buffer < 0.1 ? buffer : 0.005,
+        minReplaceStepPct: 0.001,
+    };
+}
+
+export type ProtectiveStopAction = 'placed' | 'replaced' | 'unchanged' | 'filled' | 'skipped' | 'disabled';
+
+export interface ProtectiveStopSyncResult {
+    action: ProtectiveStopAction;
+    orderId?: number;
+    detail?: string;
+}
+
+const OPEN_LIVE_STATUSES = new Set(['OPEN', 'LIVE_OPEN']);
+
 export class RealTradingEngine {
     private notifier?: LiveNotifier;
+    /** Exchange stop syncs running now, so an exit can wait for one to finish. */
+    private readonly protectiveSyncs = new Map<string, Promise<ProtectiveStopSyncResult>>();
+    /** Last reason a stop could not be placed, per trade, so the warning is logged once. */
+    private readonly protectiveSkipNotes = new Map<string, string>();
     private startupRecoveryRequired = false;
     private startupRecoveryComplete = true;
     /** Trades with an exit being submitted right now; blocks a second SELL. */
@@ -69,6 +101,7 @@ export class RealTradingEngine {
         private readonly executionRouter: Pick<ExecutionRouter, 'executeMarket'> = spotOnlyExecutionRouter,
         private readonly entryOperationalState?: Pick<BinanceRestOperationalStatePort, 'getEntryGate'>,
         private readonly riskGuard?: Pick<LiveRiskGuard, 'assertEntryAllowed'>,
+        private readonly stopConfig: ExchangeStopConfig = readExchangeStopConfig(),
     ) {
         this.notifier = notifier;
     }
@@ -281,6 +314,10 @@ export class RealTradingEngine {
             userId,
         );
 
+        if (!execution.requiresReconciliation) {
+            await this.protectNewEntry(trade.id, upperSymbol, userId);
+        }
+
         await db.logError({
             level: 'INFO',
             source: 'realTradingEngine.executeEntry',
@@ -323,6 +360,9 @@ export class RealTradingEngine {
         }
         this.exitsInFlight.add(tradeId);
         try {
+            // A stop sync that is mid cancel/replace must finish first, or it
+            // could place a new stop that locks the coins this exit sells.
+            await this.protectiveSyncs.get(tradeId)?.catch(() => undefined);
             return await this.executeExitOnce(tradeId, reason);
         } finally {
             this.exitsInFlight.delete(tradeId);
@@ -372,32 +412,21 @@ export class RealTradingEngine {
             : [];
 
         for (const orderId of protectiveOrderIds) {
-            try {
-                await binanceOrderService.cancelOrder(symbol, orderId);
-                await db.logError({
-                    level: 'INFO',
-                    source: 'realTradingEngine.executeExit',
-                    message: `Protective order cancelled ${symbol} orderId=${orderId}`,
-                    userId,
-                    symbol,
-                    metadata: {
-                        tradeId: trade.id,
-                        orderId,
-                    },
-                });
-            } catch {
-                await db.logError({
-                    level: 'WARN',
-                    source: 'realTradingEngine.executeExit',
-                    message: `Protective order cancellation failed ${symbol} orderId=${orderId}`,
-                    userId,
-                    symbol,
-                    metadata: {
-                        tradeId: trade.id,
-                        orderId,
-                    },
-                });
+            const filledStop = await this.releaseProtectiveOrder(trade, metadata ?? {}, symbol, orderId);
+            if (!filledStop) continue;
+
+            // The exchange stop already sold (all or part of) the position.
+            // Its fill is recorded; sell only what is left, if anything.
+            const after = await db.getTradeById(trade.id);
+            if (after && OPEN_LIVE_STATUSES.has(String(after.status)) && Number(after.quantity) > 0) {
+                return this.executeExitOnce(trade.id, reason);
             }
+            return {
+                tradeId: trade.id,
+                exitOrderId: filledStop.orderId,
+                exitPrice: this.averageFillPrice(filledStop) ?? currentPrice,
+                reason: 'exchange_stop_loss',
+            };
         }
 
         const rules = await binanceOrderService.getSymbolInfo(symbol);
@@ -1104,6 +1133,343 @@ export class RealTradingEngine {
         const usdt = balances.find((b) => b.asset === 'USDT');
         if (!usdt) return 0;
         return parseFloat(usdt.free || '0');
+    }
+
+    // ── Exchange-side stop loss ─────────────────────────────────────────────
+
+    /**
+     * Makes Binance hold a STOP_LOSS_LIMIT SELL at the trade's current stop
+     * loss, so the position stays protected while the bot is offline.
+     *
+     * Places a missing stop, raises it when the (trailing) stop moved up, and
+     * hands a stop that already filled to exit reconciliation. Safe to call
+     * repeatedly. Never runs while an exit for the same trade is in progress.
+     */
+    async syncProtectiveStop(tradeId: string): Promise<ProtectiveStopSyncResult> {
+        if (!this.stopConfig.enabled) return { action: 'disabled' };
+        if (this.exitsInFlight.has(tradeId)) return { action: 'skipped', detail: 'exit in progress' };
+
+        const running = this.protectiveSyncs.get(tradeId);
+        if (running) return running;
+
+        const sync = this.syncProtectiveStopOnce(tradeId).finally(() => {
+            this.protectiveSyncs.delete(tradeId);
+        });
+        this.protectiveSyncs.set(tradeId, sync);
+        return sync;
+    }
+
+    private async protectNewEntry(tradeId: string, symbol: string, userId: number): Promise<void> {
+        try {
+            const result = await this.syncProtectiveStop(tradeId);
+            if (result.action === 'skipped') {
+                await this.notify(
+                    `⚠️ Stop loss ${symbol} belum terpasang di Binance (${result.detail}). Stop tetap dijaga bot; dicoba lagi otomatis.`,
+                    userId,
+                );
+            }
+        } catch (error) {
+            // The BUY is done; failing here must not look like a failed entry.
+            const message = error instanceof Error ? error.message : String(error);
+            await db.logError({
+                level: 'ERROR',
+                source: 'realTradingEngine.protectiveStop',
+                message: `Exchange stop placement failed after entry ${symbol}: ${message}`,
+                userId,
+                symbol,
+                metadata: { tradeId },
+            });
+            await this.notify(
+                `⚠️ Gagal memasang stop loss ${symbol} di Binance: ${message}. Stop tetap dijaga bot; dicoba lagi otomatis.`,
+                userId,
+            );
+        }
+    }
+
+    private async syncProtectiveStopOnce(tradeId: string): Promise<ProtectiveStopSyncResult> {
+        const trade = await db.getTradeById(tradeId);
+        if (!trade) return { action: 'skipped', detail: 'trade not found' };
+        if (!OPEN_LIVE_STATUSES.has(String(trade.status))) {
+            return { action: 'skipped', detail: `status ${trade.status}` };
+        }
+        if (String(trade.side).toUpperCase() !== 'BUY' && String(trade.side).toUpperCase() !== 'LONG') {
+            return { action: 'skipped', detail: 'not a long Spot position' };
+        }
+
+        const symbol = String(trade.symbol).toUpperCase();
+        const metadata = this.parseTags(trade.tags) ?? {};
+        if (resolveTradeProductFromMetadata(metadata) !== 'SPOT') {
+            return { action: 'skipped', detail: 'not a Spot trade' };
+        }
+        const knownIds = this.readProtectiveOrderIds(metadata);
+
+        // 1. Find out what Binance holds now.
+        let active: BinanceOrderResponse | null = null;
+        for (const orderId of knownIds) {
+            const order = await binanceOrderService.getOrderStatus(symbol, orderId);
+            if (this.hasFill(order)) {
+                await this.handOverProtectiveFill(trade, metadata, order);
+                return { action: 'filled', orderId: order.orderId };
+            }
+            if (this.isTerminalOrderStatus(this.normalizeOrderStatus(order.status))) continue;
+            if (active) {
+                // More than one live stop for one trade: keep the first only.
+                await binanceOrderService.cancelOrder(symbol, orderId);
+                continue;
+            }
+            active = order;
+        }
+
+        const desiredStop = Number(trade.stopLoss);
+        if (!(desiredStop > 0)) {
+            await this.saveProtectiveOrder(trade, metadata, active ? active.orderId : null);
+            return { action: 'skipped', detail: 'trade has no stop loss' };
+        }
+
+        const rules = await binanceOrderService.getSymbolInfo(symbol);
+        const stopPrice = binanceOrderService.roundToStepSize(desiredStop, rules.tickSize);
+
+        // 2. Keep the live stop unless the desired stop moved up enough.
+        let replacing = false;
+        if (active) {
+            const activeStop = Number(active.stopPrice);
+            const minStep = Math.max(rules.tickSize, activeStop * this.stopConfig.minReplaceStepPct);
+            if (Number.isFinite(activeStop) && activeStop > 0 && stopPrice < activeStop + minStep) {
+                await this.saveProtectiveOrder(trade, metadata, active.orderId);
+                return { action: 'unchanged', orderId: active.orderId };
+            }
+
+            try {
+                await binanceOrderService.cancelOrder(symbol, active.orderId);
+            } catch (error) {
+                const latest = await this.safeOrderStatus(symbol, active.orderId);
+                if (latest && this.hasFill(latest)) {
+                    await this.handOverProtectiveFill(trade, metadata, latest);
+                    return { action: 'filled', orderId: latest.orderId };
+                }
+                throw error;
+            }
+            const cancelled = await this.safeOrderStatus(symbol, active.orderId);
+            if (cancelled && this.hasFill(cancelled)) {
+                await this.handOverProtectiveFill(trade, metadata, cancelled);
+                return { action: 'filled', orderId: cancelled.orderId };
+            }
+            replacing = true;
+            // The cancelled stop is gone; record that before placing the next.
+            await this.saveProtectiveOrder(trade, metadata, null);
+        }
+
+        // 3. Place a new stop.
+        const currentPrice = await binanceOrderService.getCurrentPrice(symbol);
+        if (!(stopPrice < currentPrice)) {
+            // Binance rejects a SELL stop at or above the market; the bot's own stop check handles this.
+            return this.skipProtectiveStop(trade, metadata, `stop ${stopPrice} not below market ${currentPrice}`);
+        }
+        const limitPrice = binanceOrderService.roundToStepSize(
+            stopPrice * (1 - this.stopConfig.limitBufferPct),
+            rules.tickSize,
+        );
+        const instrument = this.resolveUsdtSpotInstrument(symbol);
+        const freeBase = this.findFreeBalance(await binanceOrderService.getAccountBalance(), instrument.baseAsset);
+        const quantity = binanceOrderService.roundToStepSize(Math.min(Number(trade.quantity), freeBase), rules.stepSize);
+        if (!(quantity > 0) || quantity < rules.minQty) {
+            return this.skipProtectiveStop(trade, metadata, `quantity ${quantity} below minQty ${rules.minQty} (free ${freeBase})`);
+        }
+        if (quantity * limitPrice < rules.minNotional) {
+            return this.skipProtectiveStop(
+                trade,
+                metadata,
+                `notional ${(quantity * limitPrice).toFixed(4)} below minNotional ${rules.minNotional}`,
+            );
+        }
+
+        const order = await binanceOrderService.placeStopLossLimitOrder(symbol, 'SELL', quantity, stopPrice, limitPrice);
+        this.protectiveSkipNotes.delete(trade.id);
+        await this.saveProtectiveOrder(trade, metadata, order.orderId, { stopPrice, limitPrice, quantity });
+        await db.logError({
+            level: 'INFO',
+            source: 'realTradingEngine.protectiveStop',
+            message: `Exchange stop ${replacing ? 'raised' : 'placed'} ${symbol} stop=${stopPrice} limit=${limitPrice} qty=${quantity} orderId=${order.orderId}`,
+            userId: trade.userId,
+            symbol,
+            metadata: { tradeId: trade.id, orderId: order.orderId, stopPrice, limitPrice, quantity },
+        });
+        return { action: replacing ? 'replaced' : 'placed', orderId: order.orderId };
+    }
+
+    private async skipProtectiveStop(
+        trade: any,
+        metadata: Record<string, unknown>,
+        detail: string,
+    ): Promise<ProtectiveStopSyncResult> {
+        await this.saveProtectiveOrder(trade, metadata, null);
+        if (this.protectiveSkipNotes.get(trade.id) !== detail) {
+            this.protectiveSkipNotes.set(trade.id, detail);
+            await db.logError({
+                level: 'WARN',
+                source: 'realTradingEngine.protectiveStop',
+                message: `Exchange stop not placed for ${trade.symbol}: ${detail}`,
+                userId: trade.userId,
+                symbol: trade.symbol,
+                metadata: { tradeId: trade.id },
+            });
+        }
+        return { action: 'skipped', detail };
+    }
+
+    /** Persists which stop order (if any) protects the trade. Writes only on change. */
+    private async saveProtectiveOrder(
+        trade: any,
+        metadata: Record<string, unknown>,
+        orderId: number | null,
+        placed?: { stopPrice: number; limitPrice: number; quantity: number },
+    ): Promise<void> {
+        const nextIds = orderId === null ? [] : [orderId];
+        const currentIds = this.readProtectiveOrderIds(metadata);
+        if (!placed && currentIds.length === nextIds.length && currentIds.every((id, i) => id === nextIds[i])) {
+            return;
+        }
+        metadata.protectiveOrderIds = nextIds;
+        if (placed) {
+            metadata.protectiveStop = { orderId, ...placed, placedAt: new Date().toISOString() };
+        } else if (orderId === null) {
+            metadata.protectiveStop = null;
+        }
+        const tags = JSON.stringify(metadata);
+        await db.updateTradeRisk(trade.id, { tags });
+        trade.tags = tags;
+    }
+
+    /**
+     * Before a market exit: cancel the trade's exchange stop so its coins are
+     * free. If the stop already (partly) filled, its fill is recorded through
+     * exit reconciliation and returned, so the caller sells only the rest.
+     */
+    private async releaseProtectiveOrder(
+        trade: any,
+        metadata: Record<string, unknown>,
+        symbol: string,
+        orderId: number,
+    ): Promise<BinanceOrderResponse | null> {
+        let order = await this.safeOrderStatus(symbol, orderId);
+        if (order && !this.hasFill(order) && this.isTerminalOrderStatus(this.normalizeOrderStatus(order.status))) {
+            return null;
+        }
+
+        if (!order || !this.hasFill(order)) {
+            try {
+                await binanceOrderService.cancelOrder(symbol, orderId);
+                await db.logError({
+                    level: 'INFO',
+                    source: 'realTradingEngine.executeExit',
+                    message: `Protective order cancelled ${symbol} orderId=${orderId}`,
+                    userId: trade.userId,
+                    symbol,
+                    metadata: { tradeId: trade.id, orderId },
+                });
+            } catch {
+                await db.logError({
+                    level: 'WARN',
+                    source: 'realTradingEngine.executeExit',
+                    message: `Protective order cancellation failed ${symbol} orderId=${orderId}`,
+                    userId: trade.userId,
+                    symbol,
+                    metadata: { tradeId: trade.id, orderId },
+                });
+            }
+            order = await this.safeOrderStatus(symbol, orderId);
+        }
+
+        if (!order || !this.hasFill(order)) return null;
+
+        if (!this.isTerminalOrderStatus(this.normalizeOrderStatus(order.status))) {
+            // Partly filled and still working: stop it so the rest is sold at market.
+            try {
+                await binanceOrderService.cancelOrder(symbol, orderId);
+            } catch {
+                // It may have just filled completely; the status below says.
+            }
+            order = (await this.safeOrderStatus(symbol, orderId)) ?? order;
+        }
+
+        await this.handOverProtectiveFill(trade, metadata, order);
+        return order;
+    }
+
+    /**
+     * Records a stop order that Binance (partly) executed as this trade's exit
+     * order, then lets exit reconciliation book it: FILLED closes the trade, a
+     * terminal partial fill reopens the remainder with the fill carried, and a
+     * still-working order stays pending until it ends.
+     */
+    private async handOverProtectiveFill(
+        trade: any,
+        metadata: Record<string, unknown>,
+        order: BinanceOrderResponse,
+    ): Promise<void> {
+        const stopQuantity = Number(order.origQty) > 0 ? Number(order.origQty) : Number(trade.quantity);
+        const exitMetadata: Record<string, unknown> = {
+            ...metadata,
+            protectiveOrderIds: [],
+            exitOrderId: order.orderId,
+            exitReason: 'exchange_stop_loss',
+            exitBaseQuantity: stopQuantity,
+            exitRequestedQuantity: stopQuantity,
+            requiresReconciliation: true,
+        };
+        const tags = JSON.stringify(exitMetadata);
+
+        await db.updateLiveTradeExecution(trade.id, {
+            status: 'LIVE_EXIT_PENDING_RECONCILIATION',
+            notes: `LIVE_EXIT_EXCHANGE_STOP:${order.orderId}`,
+            tags,
+        });
+        await this.reconcileExitOrder(
+            { ...trade, status: 'LIVE_EXIT_PENDING_RECONCILIATION', tags },
+            exitMetadata,
+            order,
+            'EXCHANGE_STOP',
+        );
+        this.protectiveSkipNotes.delete(trade.id);
+
+        const price = this.averageFillPrice(order);
+        await this.notify(
+            `🛑 Stop loss di Binance tereksekusi ${trade.symbol}\nQty: ${order.executedQty}\nHarga rata-rata: ${price !== undefined ? price.toFixed(4) : '-'}\nStatus order: ${order.status}\nOrder ID: ${order.orderId}`,
+            trade.userId,
+        );
+        await db.logError({
+            level: 'INFO',
+            source: 'realTradingEngine.protectiveStop',
+            message: `Exchange stop executed ${trade.symbol} orderId=${order.orderId} status=${order.status} qty=${order.executedQty}`,
+            userId: trade.userId,
+            symbol: trade.symbol,
+            metadata: { tradeId: trade.id, orderId: order.orderId, status: order.status },
+        });
+    }
+
+    private readProtectiveOrderIds(metadata: Record<string, unknown> | null): number[] {
+        const ids = metadata?.protectiveOrderIds;
+        return Array.isArray(ids) ? ids.filter((x: unknown): x is number => typeof x === 'number' && x > 0) : [];
+    }
+
+    private hasFill(order: BinanceOrderResponse | null | undefined): boolean {
+        if (!order) return false;
+        return Number(order.executedQty) > 0 || this.normalizeOrderStatus(order.status) === 'FILLED';
+    }
+
+    private averageFillPrice(order: BinanceOrderResponse): number | undefined {
+        const qty = Number(order.executedQty);
+        const quote = Number(order.cummulativeQuoteQty);
+        return qty > 0 && quote > 0 ? quote / qty : undefined;
+    }
+
+    private async safeOrderStatus(symbol: string, orderId: number): Promise<BinanceOrderResponse | null> {
+        try {
+            const order = await binanceOrderService.getOrderStatus(symbol, orderId);
+            return order && typeof order === 'object' ? order : null;
+        } catch {
+            return null;
+        }
     }
 
     private findFreeBalance(balances: Array<{ asset: string; free: string; locked: string }>, asset: string): number {

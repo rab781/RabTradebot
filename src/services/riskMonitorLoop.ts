@@ -322,7 +322,8 @@ export class RiskMonitorLoop {
     private async runTick(): Promise<void> {
         // REST fallback for missed WS events / process restarts. Keep this slower
         // than the price-risk loop to avoid unnecessary USER_DATA weight.
-        if (Date.now() - this.lastReconciliationSweepAt >= this.reconciliationSweepIntervalMs) {
+        const sweepDue = Date.now() - this.lastReconciliationSweepAt >= this.reconciliationSweepIntervalMs;
+        if (sweepDue) {
             this.lastReconciliationSweepAt = Date.now();
             try {
                 const recovery = await (this.engine as any).reconcilePendingOrders?.();
@@ -355,7 +356,32 @@ export class RiskMonitorLoop {
         // not counted twice (in USDT and as a position).
         const usersWithExits = new Set<number>();
 
+        // Keep the exchange-side stop in line with each trade's stop loss (it
+        // follows the trailing stop with up to one sweep of delay), and pick up
+        // stops Binance already executed. Same cadence as reconciliation.
+        const closedByExchangeStop = new Set<string>();
+        const syncProtectiveStop = (this.engine as any).syncProtectiveStop;
+        if (sweepDue && typeof syncProtectiveStop === 'function') {
+            for (const trade of openTrades) {
+                if (trade.status === 'LIVE_ENTRY_PENDING_RECONCILIATION'
+                    || trade.status === 'LIVE_EXIT_PENDING_RECONCILIATION') continue;
+                try {
+                    const result = await syncProtectiveStop.call(this.engine, trade.id);
+                    if (result?.action === 'filled') {
+                        closedByExchangeStop.add(trade.id);
+                        usersWithExits.add(trade.userId);
+                    }
+                } catch (error) {
+                    withLogContext({ service: 'riskMonitorLoop', symbol: trade.symbol }).error(
+                        { err: error, tradeId: trade.id },
+                        'Exchange stop sync failed; the bot keeps enforcing the stop itself',
+                    );
+                }
+            }
+        }
+
         for (const trade of openTrades) {
+            if (closedByExchangeStop.has(trade.id)) continue;
             const symbol = trade.symbol.toUpperCase();
             const currentPrice = allPrices[symbol];
 

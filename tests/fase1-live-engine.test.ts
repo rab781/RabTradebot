@@ -166,7 +166,10 @@ describe('F1: RealTradingEngine', () => {
 
     it('sends notifier messages for entry and exit', async () => {
         const notifier = jest.fn().mockResolvedValue(undefined);
-        const engine = new RealTradingEngine(notifier);
+        // Exchange stops are covered in live-risk-safety.test.ts; this test counts entry/exit notices only.
+        const engine = new RealTradingEngine(notifier, undefined, undefined, undefined, {
+            enabled: false, limitBufferPct: 0.005, minReplaceStepPct: 0.001,
+        });
 
         (binanceOrderService.getSymbolInfo as jest.Mock).mockResolvedValue({
             minQty: 0.001,
