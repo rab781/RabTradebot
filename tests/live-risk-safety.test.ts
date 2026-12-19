@@ -504,3 +504,76 @@ describe('#3 and #6 RiskMonitorLoop', () => {
         expect(await guard.getActiveHalt(1)).toEqual(expect.objectContaining({ reason: 'daily_loss' }));
     });
 });
+
+describe('trailing stop arms only after the activation offset', () => {
+    const config = { pollIntervalMs: 1000, trailingStopPositive: 0.01, circuitBreakerDrawdownPct: 0.9 };
+
+    beforeEach(() => {
+        (binanceOrderService.getAccountBalance as jest.Mock).mockResolvedValue([
+            { asset: 'USDT', free: '100000', locked: '0' },
+        ]);
+    });
+
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
+    async function runOnce(trade: Record<string, unknown>, price: number) {
+        (db.getOpenLiveTrades as jest.Mock).mockResolvedValue([trade]);
+        (binanceOrderService.getAllPrices as jest.Mock).mockResolvedValue({ BTCUSDT: price });
+        const executeExit = jest.fn().mockResolvedValue({});
+        const loop = new RiskMonitorLoop({ executeExit } as any, config);
+        await loop.start();
+        loop.stop();
+        return executeExit;
+    }
+
+    it.each([49800, 50000, 50900])('keeps the entry stop loss for a long at %d (below +2%%)', async (price) => {
+        const executeExit = await runOnce(openTrade({ stopLoss: 48500, takeProfit: 0 }), price);
+        expect(db.updateTradeRisk).not.toHaveBeenCalled();
+        expect(executeExit).not.toHaveBeenCalled();
+    });
+
+    it('trails a long 1% under the high once it reaches +2%', async () => {
+        await runOnce(openTrade({ stopLoss: 48500, takeProfit: 0 }), 51000);
+        expect(db.updateTradeRisk).toHaveBeenCalledWith('trade-1', expect.objectContaining({ stopLoss: 50490 }));
+    });
+
+    it('stays armed after the price falls back, and exits on the trailed stop', async () => {
+        jest.useFakeTimers();
+        const trade = openTrade({ stopLoss: 48500, takeProfit: 0 });
+        (db.getOpenLiveTrades as jest.Mock).mockResolvedValue([trade]);
+        (binanceOrderService.getAllPrices as jest.Mock)
+            .mockResolvedValueOnce({ BTCUSDT: 51000 }) // arms, stop -> 50490
+            .mockResolvedValueOnce({ BTCUSDT: 50600 }) // under +2% again, stop stays
+            .mockResolvedValue({ BTCUSDT: 50400 }); // hits the trailed stop
+        const executeExit = jest.fn().mockResolvedValue({});
+        const loop = new RiskMonitorLoop({ executeExit } as any, config);
+
+        await loop.start();
+        await jest.advanceTimersByTimeAsync(1000);
+        expect(executeExit).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1000);
+        loop.stop();
+
+        expect(db.updateTradeRisk).toHaveBeenCalledTimes(1);
+        expect(executeExit).toHaveBeenCalledWith('trade-1', 'stop_loss_triggered');
+    });
+
+    it('applies the same offset to a short', async () => {
+        await runOnce(openTrade({ side: 'SELL', stopLoss: 51500, takeProfit: 0 }), 49500);
+        expect(db.updateTradeRisk).not.toHaveBeenCalled();
+
+        await runOnce(openTrade({ side: 'SELL', stopLoss: 51500, takeProfit: 0 }), 49000);
+        expect(db.updateTradeRisk).toHaveBeenCalledWith('trade-1', expect.objectContaining({ stopLoss: 49490 }));
+    });
+
+    it('with offset 0 trails from the first tick, as before', async () => {
+        (db.getOpenLiveTrades as jest.Mock).mockResolvedValue([openTrade({ stopLoss: 48500, takeProfit: 0 })]);
+        (binanceOrderService.getAllPrices as jest.Mock).mockResolvedValue({ BTCUSDT: 50000 });
+        const loop = new RiskMonitorLoop({ executeExit: jest.fn() } as any, { ...config, trailingStopPositiveOffset: 0 });
+        await loop.start();
+        loop.stop();
+        expect(db.updateTradeRisk).toHaveBeenCalledWith('trade-1', expect.objectContaining({ stopLoss: 49500 }));
+    });
+});

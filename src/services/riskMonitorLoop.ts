@@ -14,6 +14,11 @@ import {
 export interface RiskMonitorConfig {
     pollIntervalMs: number;
     trailingStopPositive: number; // 0.01 = 1%
+    /**
+     * Profit from entry that arms the trailing stop (0.02 = +2%). Until then the
+     * entry stop loss stands untouched, so a fresh trade is not cut at -1%.
+     */
+    trailingStopPositiveOffset: number;
     /** Drawdown limit for the default in-memory guard, used only when no guard is injected. */
     circuitBreakerDrawdownPct: number; // 0.15 = 15%
 }
@@ -73,6 +78,7 @@ export class RiskMonitorLoop {
         this.config = {
             pollIntervalMs: 5000,
             trailingStopPositive: 0.01,
+            trailingStopPositiveOffset: 0.02,
             circuitBreakerDrawdownPct: 0.15,
             ...config,
         };
@@ -407,14 +413,19 @@ export class RiskMonitorLoop {
         const side = trade.side === 'SELL' || trade.side === 'SHORT' ? 'short' : 'long';
 
         const trailingDelta = this.config.trailingStopPositive;
+        const activationOffset = Math.max(0, this.config.trailingStopPositiveOffset);
         const currentStop = trade.stopLoss ?? 0;
+        const entryPrice = Number(trade.entryPrice);
+        // Small tolerance so an exact +2.0% arms despite floating-point error.
+        const EPS = 1e-9;
 
         if (side === 'long') {
-            const highestPrice = Math.max(state.highestPrice ?? trade.entryPrice, currentPrice);
+            const highestPrice = Math.max(state.highestPrice ?? entryPrice, currentPrice);
             state.highestPrice = highestPrice;
+            const armed = entryPrice > 0 && highestPrice / entryPrice - 1 >= activationOffset - EPS;
             const candidateStop = highestPrice * (1 - trailingDelta);
 
-            if (candidateStop > currentStop) {
+            if (armed && candidateStop > currentStop) {
                 await db.updateTradeRisk(trade.id, {
                     stopLoss: candidateStop,
                     notes: `TRAILING_UPDATE:${candidateStop}`,
@@ -435,11 +446,12 @@ export class RiskMonitorLoop {
                 trade.stopLoss = candidateStop;
             }
         } else {
-            const lowestPrice = Math.min(state.lowestPrice ?? trade.entryPrice, currentPrice);
+            const lowestPrice = Math.min(state.lowestPrice ?? entryPrice, currentPrice);
             state.lowestPrice = lowestPrice;
+            const armed = entryPrice > 0 && 1 - lowestPrice / entryPrice >= activationOffset - EPS;
             const candidateStop = lowestPrice * (1 + trailingDelta);
 
-            if (currentStop <= 0 || candidateStop < currentStop) {
+            if (armed && (currentStop <= 0 || candidateStop < currentStop)) {
                 await db.updateTradeRisk(trade.id, {
                     stopLoss: candidateStop,
                     notes: `TRAILING_UPDATE:${candidateStop}`,
