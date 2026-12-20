@@ -267,4 +267,40 @@ describe('F6: BinanceOrderService', () => {
             expect(info.tickSize).toBe(0.01);
         });
     });
+    // ─── Request signing (regression: -1022 on every order) ───────────────────
+
+    describe('request signing', () => {
+        const crypto = require('crypto');
+
+        function sentRequest() {
+            const config = (mockAxios as any).request.mock.calls.at(-1)[0];
+            const url = new URL(config.url);
+            const raw = url.search.slice(1);
+            const [signedPart, signature] = raw.split('&signature=');
+            return { config, signedPart, signature };
+        }
+
+        it('signs exactly the query string it sends, for an order with params', async () => {
+            (mockAxios as any).request.mockResolvedValueOnce({ data: { orderId: 1 }, headers: {} });
+
+            await service.placeStopLossLimitOrder('btcusdt', 'SELL', 0.01, 48500, 48257.5);
+
+            const { config, signedPart, signature } = sentRequest();
+            const expected = crypto.createHmac('sha256', 'test-api-secret').update(signedPart).digest('hex');
+            expect(signature).toBe(expected);
+            expect(config.params).toBeUndefined();
+            expect(signedPart).toContain('symbol=BTCUSDT');
+            expect(signedPart).toContain('type=STOP_LOSS_LIMIT');
+            expect(signedPart).toContain('stopPrice=48500');
+            expect(signedPart).toContain('price=48257.5');
+        });
+
+        it('writes small numbers as plain decimals, not exponent form', async () => {
+            (mockAxios as any).request.mockResolvedValueOnce({ data: { orderId: 2 }, headers: {} });
+
+            await service.placeMarketOrder('PEPEUSDT', 'BUY', 0.0000001);
+
+            expect(sentRequest().signedPart).toContain('quantity=0.0000001');
+        });
+    });
 });

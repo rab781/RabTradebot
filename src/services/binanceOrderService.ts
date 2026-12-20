@@ -328,14 +328,17 @@ export class BinanceOrderService {
                     timestamp,
                 };
 
+                // Binance verifies the signature against the query string exactly
+                // as sent, so send the signed string itself. Handing the params to
+                // axios let it serialize them in a different order than the
+                // signed (sorted) one, and every request with params beyond
+                // recvWindow/timestamp, i.e. every order, failed with -1022.
                 const queryString = this.toQueryString(signedParams);
                 const signature = this.sign(queryString);
-                const allParams = { ...signedParams, signature };
 
                 const config = this.buildRequestConfig({
                     method,
-                    url: `${this.baseUrl}${path}`,
-                    params: allParams,
+                    url: `${this.baseUrl}${path}?${queryString}&signature=${signature}`,
                     headers: {
                         'X-MBX-APIKEY': this.apiKey,
                     },
@@ -394,8 +397,18 @@ export class BinanceOrderService {
             .sort(([a], [b]) => a.localeCompare(b));
 
         return entries
-            .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
+            .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(this.formatParamValue(v))}`)
             .join('&');
+    }
+
+    /** Plain decimal for numbers: Binance rejects exponent forms such as 1e-7. */
+    private formatParamValue(value: unknown): string {
+        if (typeof value === 'number' && Number.isFinite(value)) {
+            const text = String(value);
+            if (!/e/i.test(text)) return text;
+            return value.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 20 });
+        }
+        return String(value);
     }
 
     private sign(payload: string): string {
