@@ -37,6 +37,7 @@ import { realTradingEngine, RiskParams } from './services/realTradingEngine';
 import { riskMonitorLoop } from './services/riskMonitorLoop';
 import { setBacktestJobQueue, setLiveStatusProvider } from './api/apiRouter';
 import { BacktestJobQueue, equityFromTrades } from './services/backtestJobs';
+import { liveBacktestConfig } from './services/liveBacktestConfig';
 import { issueDashboardToken, dashboardUrl } from './api/auth';
 import { liveRiskGuard } from './services/liveRiskGuard';
 import { LiveEntrySignalService } from './services/liveEntrySignal';
@@ -148,18 +149,10 @@ const strategyQualification = new StrategyQualificationService(
     if (history.length < qualStrategy.startupCandleCount + 100) {
       throw new Error(`insufficient history: ${history.length} ${timeframe} candles`);
     }
-    const engine = new BacktestEngine(qualStrategy, {
-      strategy: qualStrategy.name,
-      timerange: `${startDate.toISOString().slice(0, 10)}..${endDate.toISOString().slice(0, 10)}`,
-      timeframe,
-      maxOpenTrades: 1,
-      stakeAmount: 100,
-      startingBalance: QUALIFICATION_BALANCE,
-      feeOpen: 0.001,
-      feeClose: 0.001,
-      enableProtections: false,
-      dryRunWallet: QUALIFICATION_BALANCE,
-    });
+    const engine = new BacktestEngine(
+      qualStrategy,
+      liveBacktestConfig({ strategyName: qualStrategy.name, timeframe, startDate, endDate, startingBalance: QUALIFICATION_BALANCE })
+    );
     return engine.runBacktest(history);
   },
   readQualificationCriteria(),
@@ -1871,19 +1864,14 @@ async function runLiveStrategyBacktest(
     throw new Error(`Insufficient historical data for backtesting (${historicalData.length} ${btTimeframe} candles)`);
   }
 
-  // Configure and run backtest
-  const backtestConfig = {
-    strategy: btStrategy.name,
-    timerange: `${startDate.toISOString().split('T')[0]}..${endDate.toISOString().split('T')[0]}`,
+  // One position at a time, like live (see liveBacktestConfig).
+  const backtestConfig = liveBacktestConfig({
+    strategyName: btStrategy.name,
     timeframe: btTimeframe,
-    maxOpenTrades: 3,
-    stakeAmount: 100,
+    startDate,
+    endDate,
     startingBalance: 1000,
-    feeOpen: 0.001,
-    feeClose: 0.001,
-    enableProtections: false,
-    dryRunWallet: 1000,
-  };
+  });
 
   const backtestEngine = new BacktestEngine(btStrategy, backtestConfig);
   report?.('backtesting');
