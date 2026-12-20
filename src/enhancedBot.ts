@@ -34,6 +34,8 @@ import { binanceOrderService } from './services/binanceOrderService';
 import { realTradingEngine, RiskParams } from './services/realTradingEngine';
 import { riskMonitorLoop } from './services/riskMonitorLoop';
 import { liveRiskGuard } from './services/liveRiskGuard';
+import { LiveEntrySignalService } from './services/liveEntrySignal';
+import { formatQualification, longOnlyCopy, readQualificationCriteria, StrategyQualificationService } from './services/strategyQualification';
 import { connectionManager } from './services/connectionManager';
 import { spotMicrostructureRuntimeRegistry } from './services/marketData/spotMicrostructureRuntimeService';
 import { spotLiveEntryGateService } from './services/spotLiveEntryGateService';
@@ -111,6 +113,111 @@ newsAnalyzer.setChutesService(chutesService);
 
 // Initialize SignalGenerator with Chutes
 const signalGenerator = new SignalGenerator(technicalAnalyzer, chutesService);
+
+// Live entries come from the same strategy code that /backtest runs, on closed
+// candles; news can only veto. Live trading on a symbol requires a fresh
+// long-only backtest of that strategy to pass the qualification thresholds.
+const liveEntrySignal = new LiveEntrySignalService({
+  fetchClosedCandles: async (symbol, timeframe, limit) => {
+    const raw = await publicCryptoService.getCandlestickData(symbol, timeframe, limit);
+    return raw.map((c: any[]) => ({
+      timestamp: Number(c[0]),
+      open: parseFloat(c[1]),
+      high: parseFloat(c[2]),
+      low: parseFloat(c[3]),
+      close: parseFloat(c[4]),
+      volume: parseFloat(c[5]),
+      date: new Date(Number(c[0])),
+    }));
+  },
+  getNewsSentiment: (symbol) => signalGenerator.getNewsSentiment(symbol),
+});
+
+const strategyQualification = new StrategyQualificationService(
+  async (qualStrategy, symbol, timeframe, startDate, endDate) => {
+    const history = await dataManager.downloadHistoricalData({ symbol, timeframe, startDate, endDate, limit: 1000 });
+    if (history.length < qualStrategy.startupCandleCount + 100) {
+      throw new Error(`insufficient history: ${history.length} ${timeframe} candles`);
+    }
+    const engine = new BacktestEngine(qualStrategy, {
+      strategy: qualStrategy.name,
+      timerange: `${startDate.toISOString().slice(0, 10)}..${endDate.toISOString().slice(0, 10)}`,
+      timeframe,
+      maxOpenTrades: 1,
+      stakeAmount: 100,
+      startingBalance: 1000,
+      feeOpen: 0.001,
+      feeClose: 0.001,
+      enableProtections: false,
+      dryRunWallet: 1000,
+    });
+    return engine.runBacktest(history);
+  },
+  readQualificationCriteria(),
+  Date.now,
+  async (result, backtest) => {
+    await db.logError({
+      level: result.qualified && !result.bypassed ? 'INFO' : 'WARN',
+      source: 'strategyQualification',
+      message: `${result.strategyName} ${result.symbol} ${result.timeframe} ${result.qualified ? (result.bypassed ? 'BYPASSED' : 'QUALIFIED') : 'NOT QUALIFIED'}${result.failures.length ? `: ${result.failures.join('; ')}` : ''}`,
+      symbol: result.symbol,
+      metadata: { ...result },
+    });
+    if (!backtest) return;
+    const finite = (v: number) => (Number.isFinite(v) ? v : 0);
+    await db.saveBacktestResult({
+      strategyName: result.strategyName,
+      symbol: result.symbol,
+      timeframe: result.timeframe,
+      startDate: backtest.startDate,
+      endDate: backtest.endDate,
+      initialBalance: 1000,
+      finalBalance: finite(backtest.finalBalance),
+      totalProfit: finite(backtest.totalProfit),
+      totalProfitPct: finite(backtest.totalProfitPct),
+      totalTrades: backtest.totalTrades,
+      winRate: finite(backtest.winRate),
+      profitFactor: finite(backtest.profitFactor),
+      sharpeRatio: finite(backtest.sharpeRatio),
+      maxDrawdown: finite(backtest.maxDrawdown),
+      maxDrawdownPct: finite(backtest.maxDrawdownPct),
+      trades: [],
+      parameters: { purpose: 'live_qualification', longOnly: true, qualified: result.qualified, failures: result.failures },
+    });
+  },
+);
+
+/**
+ * Shared checks before a live session starts (command and inline button):
+ * no risk halt, and the strategy qualifies on this symbol. Returns the reply
+ * text when blocked, null when the session may start.
+ */
+async function checkLiveStartAllowed(
+  userDbId: number,
+  symbol: string,
+  strategyToUse: IStrategy,
+): Promise<{ blocked: string | null; qualificationText: string }> {
+  const activeHalt = await liveRiskGuard.getActiveHalt(userDbId);
+  if (activeHalt) {
+    return {
+      blocked:
+        `⛔ Live trading sedang di-halt (${activeHalt.reason}${activeHalt.detail ? `: ${activeHalt.detail}` : ''}).\n` +
+        'Cek /livetrade status. Gunakan /livetrade resume bila sudah aman.',
+      qualificationText: '',
+    };
+  }
+  const qualification = await strategyQualification.qualify(strategyToUse, symbol);
+  const qualificationText = formatQualification(qualification, strategyQualification.getCriteria());
+  if (!qualification.qualified) {
+    return {
+      blocked:
+        `❌ Live trading tidak dimulai: ${strategyToUse.name} belum lolos kualifikasi untuk ${symbol}.\n\n` +
+        `${qualificationText}\n\nAmbang diatur lewat LIVE_QUAL_* di .env.`,
+      qualificationText,
+    };
+  }
+  return { blocked: null, qualificationText };
+}
 
 // Import comprehensive analyzer
 import { SimpleComprehensiveAnalyzer } from './services/simpleComprehensiveAnalyzer';
@@ -405,24 +512,36 @@ async function executeLiveSignal(userDbId: number, symbol: string, strategyToUse
     return;
   }
 
-  const signal = await signalGenerator.generateSignal(symbol);
-  if (signal.action === 'HOLD') {
+  // Qualification is re-checked from cache; when the cached result expires the
+  // backtest runs again, and a strategy that stopped qualifying stops entering.
+  const qualification = await strategyQualification.qualify(strategyToUse, symbol);
+  if (!qualification.qualified) {
+    if (liveQualificationWarned.get(`${userDbId}|${symbol}`) !== qualification.checkedAt) {
+      liveQualificationWarned.set(`${userDbId}|${symbol}`, qualification.checkedAt);
+      await notifyByDbUserId(
+        `⛔ Entry live ${symbol} dihentikan: ${strategyToUse.name} tidak lagi lolos kualifikasi.\n\n` +
+          formatQualification(qualification, strategyQualification.getCriteria()),
+        userDbId,
+      ).catch(() => undefined);
+    }
     return;
   }
-  if (signal.action === 'SELL') {
-    await db.logError({
-      level: 'WARN',
-      source: 'executeLiveSignal',
-      message: `B4.2-SAFE blocked legacy SELL entry for Spot ${symbol}; SELL != SHORT`,
-      userId: userDbId,
-      symbol,
-      metadata: {
-        signalConfidence: signal.confidence,
-        signalReason: signal.reason,
-      },
-    });
+
+  const decision = await liveEntrySignal.evaluate(strategyToUse, symbol);
+  if (decision.action !== 'BUY') {
+    if (decision.newsSentiment === 'BEARISH') {
+      await db.logError({
+        level: 'INFO',
+        source: 'executeLiveSignal',
+        message: decision.reason,
+        userId: userDbId,
+        symbol,
+        metadata: { candleTime: decision.candleTime, enterTag: decision.enterTag },
+      });
+    }
     return;
   }
+  const signal = LiveEntrySignalService.toSignalResult(decision);
 
   const stats = await db.getUserTradeStats(userDbId, symbol);
   const historicalWinRate = stats.totalTrades > 0 ? stats.winRate / 100 : 0.52;
@@ -437,14 +556,26 @@ async function executeLiveSignal(userDbId: number, symbol: string, strategyToUse
     rewardRiskRatio: parseFloat(process.env.LIVE_RR_RATIO || '2'),
   };
 
-  await realTradingEngine.executeEntry({
-    userId: userDbId,
-    symbol,
-    signal,
-    strategy: strategyToUse,
-    riskParams,
-  });
+  try {
+    await realTradingEngine.executeEntry({
+      userId: userDbId,
+      symbol,
+      signal,
+      strategy: strategyToUse,
+      riskParams,
+    });
+  } finally {
+    // One attempt per candle, whether the entry filled or was refused
+    // (balance, risk guard, exchange error): retrying every interval on the
+    // same candle would only repeat the same decision.
+    if (decision.candleTime !== undefined) {
+      liveEntrySignal.markEntered(strategyToUse, symbol, decision.candleTime);
+    }
+  }
 }
+
+/** Last qualification failure announced per user+symbol, so it is sent once. */
+const liveQualificationWarned = new Map<string, string>();
 
 bot.command('coin', async (ctx) => {
   const input = ctx.message.text.split(' ')[1];
@@ -939,6 +1070,11 @@ async function handleInlineRun(ctx: any, action: string, symbol: string, chatId:
       if (!binanceOrderService.isConfigured()) { await ctx.reply('❌ Binance API keys not configured.'); break; }
       const strategyToUse = openClawStrategy;
       const intervalMs = parseInt(process.env.LIVE_SIGNAL_INTERVAL_MS || '300000', 10);
+
+      await ctx.reply(`🔎 Mengecek kualifikasi ${strategyToUse.name} untuk ${symbol} (backtest long-only)...`);
+      const startCheck = await checkLiveStartAllowed(dbUserId, symbol, strategyToUse);
+      if (startCheck.blocked) { await ctx.reply(startCheck.blocked); break; }
+      await ctx.reply(startCheck.qualificationText);
 
       let microstructureRuntimeAcquired = false;
 
@@ -1626,6 +1762,9 @@ bot.command('backtest', async (ctx) => {
   }
 
   try {
+    // Same strategy code as live entries, long-only like Spot, on its own timeframe.
+    const btStrategy = longOnlyCopy(openClawStrategy);
+    const btTimeframe = btStrategy.timeframe;
     ctx.reply(`🔄 Starting backtest for ${symbol} over ${days} days...`);
 
     // Download historical data
@@ -1634,7 +1773,7 @@ bot.command('backtest', async (ctx) => {
 
     const dataConfig: HistoricalDataConfig = {
       symbol: symbol,
-      timeframe: '5m',
+      timeframe: btTimeframe,
       startDate: startDate,
       endDate: endDate,
       limit: 1000,
@@ -1642,15 +1781,15 @@ bot.command('backtest', async (ctx) => {
 
     const historicalData = await dataManager.downloadHistoricalData(dataConfig);
 
-    if (historicalData.length < 100) {
+    if (historicalData.length < btStrategy.startupCandleCount + 100) {
       return ctx.reply('❌ Insufficient historical data for backtesting');
     }
 
     // Configure and run backtest
     const backtestConfig = {
-      strategy: strategy.name,
+      strategy: btStrategy.name,
       timerange: `${startDate.toISOString().split('T')[0]}..${endDate.toISOString().split('T')[0]}`,
-      timeframe: '5m',
+      timeframe: btTimeframe,
       maxOpenTrades: 3,
       stakeAmount: 100,
       startingBalance: 1000,
@@ -1660,7 +1799,7 @@ bot.command('backtest', async (ctx) => {
       dryRunWallet: 1000,
     };
 
-    const backtestEngine = new BacktestEngine(strategy, backtestConfig);
+    const backtestEngine = new BacktestEngine(btStrategy, backtestConfig);
     const result = await backtestEngine.runBacktest(historicalData);
 
     // Store result in user session
@@ -1670,9 +1809,9 @@ bot.command('backtest', async (ctx) => {
     // Save backtest result to database
     try {
       await db.saveBacktestResult({
-        strategyName: strategy.name,
+        strategyName: btStrategy.name,
         symbol,
-        timeframe: '1h',
+        timeframe: btTimeframe,
         startDate: result.startDate,
         endDate: result.endDate,
         initialBalance: backtestConfig.startingBalance,
@@ -1691,9 +1830,9 @@ bot.command('backtest', async (ctx) => {
 
       // Auto-save strategy metrics
       await db.saveStrategyMetricsFromBacktest({
-        strategyName: strategy.name,
+        strategyName: btStrategy.name,
         symbol,
-        timeframe: '1h',
+        timeframe: btTimeframe,
         startDate: result.startDate,
         endDate: result.endDate,
         totalTrades: result.totalTrades,
@@ -1723,7 +1862,7 @@ bot.command('backtest', async (ctx) => {
     // Format results
     const resultMessage = `
 📊 BACKTEST RESULTS for ${symbol}
-Strategy: ${strategy.name}
+Strategy: ${btStrategy.name}
 Period: ${days} days (${result.startDate.toLocaleDateString()} - ${result.endDate.toLocaleDateString()})
 
 💰 PERFORMANCE:
@@ -3665,12 +3804,19 @@ bot.command('livetrade', async (ctx) => {
       const haltText = halt
         ? `⛔ HALT: ${halt.reason}${halt.detail ? ` (${halt.detail})` : ''}\nSejak: ${halt.at}\nSampai: ${halt.until ?? '/livetrade resume'}`
         : '✅ Tidak ada halt. Entry baru diizinkan.';
+      const liveSymbol = session.liveTrading?.active ? session.liveTrading.symbol : null;
+      const cachedQualification = liveSymbol ? strategyQualification.getCached(openClawStrategy, liveSymbol) : null;
+      const qualificationText = cachedQualification
+        ? `\n\n${formatQualification(cachedQualification, strategyQualification.getCriteria())}\nDicek: ${cachedQualification.checkedAt}`
+        : '';
       return ctx.reply(
         `🛡️ Risk status\n` +
           `Batas rugi harian: ${(limits.maxDailyLossPct * 100).toFixed(1)}%\n` +
           `Circuit breaker (drawdown): ${(limits.maxDrawdownPct * 100).toFixed(1)}%\n` +
-          `Sesi live: ${session.liveTrading?.active ? session.liveTrading.symbol : 'tidak aktif'}\n\n` +
-          haltText
+          `Sinyal entry: ${openClawStrategy.name} (${openClawStrategy.timeframe}, candle tutup; berita hanya veto)\n` +
+          `Sesi live: ${liveSymbol ?? 'tidak aktif'}\n\n` +
+          haltText +
+          qualificationText
       );
     }
 
@@ -3753,19 +3899,18 @@ bot.command('livetrade', async (ctx) => {
       return ctx.reply('❌ Gagal menyiapkan user session.');
     }
 
-    const activeHalt = await liveRiskGuard.getActiveHalt(user.id);
-    if (activeHalt) {
-      return ctx.reply(
-        `⛔ Live trading sedang di-halt (${activeHalt.reason}${activeHalt.detail ? `: ${activeHalt.detail}` : ''}).\n` +
-          `Cek /livetrade status. Gunakan /livetrade resume bila sudah aman.`
-      );
-    }
-
     await binanceOrderService.getSymbolInfo(symbol);
     await binanceOrderService.getCurrentPrice(symbol);
 
     const strategyToUse = openClawStrategy;
     const signalIntervalMs = parseInt(process.env.LIVE_SIGNAL_INTERVAL_MS || '300000', 10);
+
+    await ctx.reply(`🔎 Mengecek kualifikasi ${strategyToUse.name} untuk ${symbol} (backtest long-only)...`);
+    const startCheck = await checkLiveStartAllowed(user.id, symbol, strategyToUse);
+    if (startCheck.blocked) {
+      return ctx.reply(startCheck.blocked);
+    }
+    await ctx.reply(startCheck.qualificationText);
 
     await spotMicrostructureRuntimeRegistry.acquireHealthy(symbol);
     microstructureRuntimeAcquired = true;

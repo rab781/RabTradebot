@@ -82,6 +82,24 @@ export class SignalGenerator {
         }
     }
 
+    /**
+     * News sentiment only, for use as a veto on a strategy entry. Returns null
+     * when Chutes is not configured, there is no recent news, or the call fails.
+     */
+    async getNewsSentiment(symbol: string): Promise<'BULLISH' | 'BEARISH' | 'NEUTRAL' | null> {
+        if (!this.chutesService.isConfigured()) return null;
+        try {
+            const newsItems = await this.chutesService.searchCryptoNews(symbol, 5);
+            if (newsItems.length === 0) return null;
+            const analysis = await this.chutesService.analyzeNewsImpact(symbol, newsItems);
+            const sentiment = String(analysis.overallSentiment || '').toUpperCase();
+            return sentiment === 'BULLISH' || sentiment === 'BEARISH' ? sentiment : 'NEUTRAL';
+        } catch (error) {
+            logger.warn({ err: error, symbol }, 'News sentiment unavailable; no news veto applied');
+            return null;
+        }
+    }
+
     /** Canonical SignalResult confidence is always 0..1. */
     private normalizeConfidence(value: number): number {
         if (!Number.isFinite(value)) return 0.5;
