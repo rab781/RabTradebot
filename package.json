@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node dist/enhancedBot.js",
     "dev": "nodemon --exec ts-node src/enhancedBot.ts",
-    "build": "npm run prisma:generate && tsc",
+    "build": "npm run prisma:generate && tsc && npm run build:web",
     "prisma:generate": "prisma generate",
     "pm2:start": "npx pm2 start ecosystem.config.js --env production",
     "pm2:restart": "npx pm2 restart rabtradebot --update-env",
@@ -27,7 +27,10 @@
     "prisma:generate:postgres": "prisma generate --schema prisma/schema.postgres.prisma",
     "lint": "eslint . --ext .ts",
     "format": "prettier --write \"src/**/*.ts\"",
-    "test": "jest"
+    "test": "jest",
+    "build:web": "vite build --config src/web/vite.config.mjs",
+    "dev:web": "vite --config src/web/vite.config.mjs",
+    "typecheck:web": "tsc -p src/web/tsconfig.json"
   },
   "keywords": [
     "telegram",
@@ -99,7 +102,8 @@
     "prisma": "^7.3.0",
     "rimraf": "^5.0.5",
     "ts-jest": "^29.1.2",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "vite": "^8.4.4"
   },
   "jest": {
     "preset": "ts-jest",

@@ -161,6 +161,19 @@ window.addEventListener(
   },
 );
 
+// The /api routes need the JWT that the web dashboard (/dashboard/) stores after
+// the Telegram /dashboard link is opened. Same origin, same localStorage key.
+const TOKEN_KEY = 'rabtradebot.token';
+
+function authHeaders() {
+  const headers = { Accept: 'application/json' };
+  const token = window.localStorage.getItem(TOKEN_KEY);
+  if (token) {
+    headers.Authorization = 'Bearer ' + token;
+  }
+  return headers;
+}
+
 async function getJson(url) {
   const controller = new AbortController();
   const timeout = window.setTimeout(
@@ -173,7 +186,7 @@ async function getJson(url) {
       url,
       {
         method: 'GET',
-        headers: { Accept: 'application/json' },
+        headers: authHeaders(),
         cache: 'no-store',
         signal: controller.signal,
       },
@@ -181,6 +194,12 @@ async function getJson(url) {
 
     let payload = null;
     try { payload = await response.json(); } catch { payload = null; }
+
+    if (response.status === 401) {
+      throw new Error(
+        'Not signed in. Send /dashboard to the bot in Telegram and open the link once.',
+      );
+    }
 
     if (!response.ok) {
       throw new Error(

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <title>RabTradebot | Dashboard</title>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">RABTRADEBOT</p>
+        <h1 id="pageTitle">Dashboard</h1>
+        <p class="muted" id="pageSubtitle">Read only. This dashboard never places or cancels orders.</p>
+      </div>
+      <div class="top-actions">
+        <span id="freshnessBadge" class="badge neutral">WAITING</span>
+        <button id="refreshButton" type="button">Refresh</button>
+      </div>
+    </header>
+
+    <nav class="page-nav" aria-label="Dashboard pages">
+      <a href="#/dashboard" data-route="dashboard">Dashboard</a>
+      <a href="#/portfolio" data-route="portfolio">Portfolio</a>
+      <a href="#/backtest" data-route="backtest">Backtest</a>
+      <a href="#/signals" data-route="signals">Signals</a>
+      <a href="/" class="page-nav-secondary">Operator view</a>
+    </nav>
+
+    <div id="banner" class="banner" role="status">Loading…</div>
+
+    <main id="page"></main>
+
+    <footer>
+      <span id="lastUpdated">Last successful refresh: —</span>
+      <span>Data from the bot API. Trading is controlled from Telegram.</span>
+    </footer>
+  </div>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

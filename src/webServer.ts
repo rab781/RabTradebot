@@ -56,6 +56,21 @@ app.use(cors(corsOptions));
 app.use(express.json({ limit: '1mb' })); // 🛡️ Sentinel: Prevent Payload DoS by bounding JSON size
 app.use(express.static(path.join(__dirname, '../public')));
 
+// F8-25: the Vite dashboard (src/web, built to dist/web) is served at /dashboard/.
+// Resolved from the repo root so it works from dist/ and from ts-node in src/.
+// express.static redirects /dashboard to /dashboard/ by itself.
+const WEB_DIST = path.resolve(__dirname, '..', 'dist', 'web');
+app.use(
+    '/dashboard',
+    express.static(WEB_DIST, {
+        index: 'index.html',
+        setHeaders: (res, filePath) => {
+            // Hashed assets can be cached; the entry page must always be fresh.
+            res.setHeader('Cache-Control', filePath.endsWith('index.html') ? 'no-cache' : 'public, max-age=31536000, immutable');
+        },
+    })
+);
+
 // 🛡️ Sentinel: Custom manual rate limiter (High Priority: Missing rate limiting)
 // Bound Map size to prevent Memory DoS.
 const MAX_IPS = 1000;

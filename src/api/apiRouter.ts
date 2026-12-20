@@ -2,8 +2,8 @@
  * F8-1..F8-6: REST API router for /api/*.
  *
  * Pure helpers are exported so they can be unit-tested without a database or network.
- * Auth (F8-9) is not part of this router yet, so these routes are as open as the
- * existing /api/* routes in webServer.ts.
+ * webServer.ts mounts requireJwt (F8-9) in front of this router, so every route
+ * here needs a valid Bearer token; res.locals.userId holds the token's user id.
  */
 import { Router, Request, Response } from 'express';
 import { getPrisma } from '../services/databaseService';
@@ -31,6 +31,8 @@ export interface TradeRow {
     status: string;
     entryTime: Date;
     exitTime: Date | null;
+    profitPct?: number | null;
+    strategyName?: string | null;
 }
 
 export interface TradeView {
@@ -39,8 +41,13 @@ export interface TradeView {
     side: string;
     entryPrice: number;
     exitPrice: number | null;
+    quantity: number;
     profit: number | null;
+    profitPct: number | null;
+    strategyName: string | null;
     status: string;
+    entryTime: string; // ISO
+    exitTime: string | null; // ISO
     duration: number; // milliseconds from entry to exit, or to now while open
 }
 
@@ -91,8 +98,13 @@ export function toTradeView(trade: TradeRow, now: number = Date.now()): TradeVie
         side: trade.side,
         entryPrice: trade.entryPrice,
         exitPrice: trade.exitPrice,
+        quantity: trade.quantity,
         profit: trade.profit,
+        profitPct: trade.profitPct ?? null,
+        strategyName: trade.strategyName ?? null,
         status: trade.status,
+        entryTime: new Date(trade.entryTime).toISOString(),
+        exitTime: trade.exitTime ? new Date(trade.exitTime).toISOString() : null,
         duration: Math.max(0, end - new Date(trade.entryTime).getTime()),
     };
 }
@@ -163,6 +175,10 @@ export interface PositionView {
     entryPrice: number;
     quantity: number;
     leverage: number;
+    strategyName: string | null;
+    stopLoss: number | null;
+    takeProfit: number | null;
+    entryTime: string; // ISO
     currentPrice: number | null;
     unrealizedPnL: number | null;
 }
@@ -207,6 +223,32 @@ function parseJsonOrNull(raw: string | null): unknown {
     }
 }
 
+/** Live trading status for the dashboard. The bot registers the provider at startup. */
+export interface LiveStatusView {
+    strategy: { name: string; timeframe: string; exitPolicy: string };
+    session: { active: boolean; symbol: string | null; startedAt: string | null };
+    halt: { reason: string; detail?: string; at: string; until: string | null } | null;
+    limits: { maxDailyLossPct: number; maxDrawdownPct: number };
+    qualification: {
+        required: boolean;
+        symbol: string;
+        qualified: boolean;
+        bypassed: boolean;
+        checkedAt: string;
+        lookbackDays: number;
+        metrics: { trades: number; profitFactor: number; maxDrawdownPct: number; profitPct: number; winRatePct: number } | null;
+        failures: string[];
+    } | null;
+}
+
+export type LiveStatusProvider = (telegramUserId: string) => Promise<LiveStatusView>;
+
+let liveStatusProvider: LiveStatusProvider | null = null;
+
+export function setLiveStatusProvider(provider: LiveStatusProvider | null): void {
+    liveStatusProvider = provider;
+}
+
 function fail(res: Response, error: unknown, label: string): void {
     logger.error(`[api] ${label} failed: ${(error as Error)?.message ?? error}`);
     res.status(500).json({ error: 'An internal server error occurred' });
@@ -229,6 +271,10 @@ export function createApiRouter(): Router {
                         entryPrice: t.entryPrice,
                         quantity: t.quantity,
                         leverage: t.leverage,
+                        strategyName: t.strategyName ?? null,
+                        stopLoss: t.stopLoss ?? null,
+                        takeProfit: t.takeProfit ?? null,
+                        entryTime: t.entryTime.toISOString(),
                         currentPrice,
                         unrealizedPnL: unrealizedPnl(t.side, t.entryPrice, t.quantity, currentPrice),
                     };
@@ -339,12 +385,26 @@ export function createApiRouter(): Router {
                     timestamp: s.timestamp,
                     symbol: s.symbol,
                     action: s.action,
-                    confidence: s.confidence,
+                    price: s.price,
+                    confidence: s.confidence, // fraction 0..1
                     reasoning: null,
                 }))
             );
         } catch (error) {
             fail(res, error, 'GET /signals');
+        }
+    });
+
+    // F8 dashboard: GET /api/live/status (strategy, session, halt, qualification)
+    router.get('/live/status', async (_req: Request, res: Response) => {
+        if (!liveStatusProvider) {
+            res.status(503).json({ error: 'Live status is not available yet' });
+            return;
+        }
+        try {
+            res.json(await liveStatusProvider(String(res.locals.userId ?? '')));
+        } catch (error) {
+            fail(res, error, 'GET /live/status');
         }
     });
 

@@ -42,8 +42,10 @@ describe('F8-3 trade view', () => {
             Date.UTC(2026, 11, 5)
         );
         expect(view).toEqual({
-            id: 't1', symbol: 'XRPUSDT', side: 'LONG', entryPrice: 1, exitPrice: 1.1, profit: 1,
-            status: 'CLOSED', duration: 2 * 60 * 60 * 1000,
+            id: 't1', symbol: 'XRPUSDT', side: 'LONG', entryPrice: 1, exitPrice: 1.1, quantity: 10, profit: 1,
+            profitPct: null, strategyName: null, status: 'CLOSED',
+            entryTime: '2026-12-01T00:00:00.000Z', exitTime: '2026-12-01T02:00:00.000Z',
+            duration: 2 * 60 * 60 * 1000,
         });
     });
 

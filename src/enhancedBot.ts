@@ -35,6 +35,8 @@ import { BinanceService } from './services/binanceService';
 import { binanceOrderService } from './services/binanceOrderService';
 import { realTradingEngine, RiskParams } from './services/realTradingEngine';
 import { riskMonitorLoop } from './services/riskMonitorLoop';
+import { setLiveStatusProvider } from './api/apiRouter';
+import { issueDashboardToken, dashboardUrl } from './api/auth';
 import { liveRiskGuard } from './services/liveRiskGuard';
 import { LiveEntrySignalService } from './services/liveEntrySignal';
 import { formatQualification, longOnlyCopy, QUALIFICATION_BALANCE, readQualificationCriteria, StrategyQualificationService } from './services/strategyQualification';
@@ -492,6 +494,41 @@ function describeExitPolicy(strategy: IStrategy): string {
     policy.exitSignal ? 'sinyal exit strategi' : null,
   ].filter(Boolean).join(', ');
 }
+
+// F8 dashboard: live status for GET /api/live/status. The token's user id is the
+// admin's Telegram id, which is also the key of their in-memory session.
+setLiveStatusProvider(async (telegramUserId) => {
+  const telegramId = Number(telegramUserId);
+  const known = Number.isSafeInteger(telegramId) && telegramId > 0;
+  const live = known ? userSessions.get(telegramId)?.liveTrading : undefined;
+  const activeLive = live?.active ? live : null;
+  const user = known ? await db.getOrCreateUser(telegramId) : null;
+  const halt = user ? await liveRiskGuard.getActiveHalt(user.id) : null;
+  const criteria = strategyQualification.getCriteria();
+  const cached = activeLive ? strategyQualification.getCached(liveStrategy, activeLive.symbol) : null;
+  return {
+    strategy: { name: liveStrategy.name, timeframe: liveStrategy.timeframe, exitPolicy: describeExitPolicy(liveStrategy) },
+    session: {
+      active: Boolean(activeLive),
+      symbol: activeLive?.symbol ?? null,
+      startedAt: activeLive ? activeLive.startedAt.toISOString() : null,
+    },
+    halt: halt ? { reason: halt.reason, detail: halt.detail, at: halt.at, until: halt.until } : null,
+    limits: liveRiskGuard.getLimits(),
+    qualification: cached
+      ? {
+          required: criteria.required,
+          symbol: cached.symbol,
+          qualified: cached.qualified,
+          bypassed: cached.bypassed,
+          checkedAt: cached.checkedAt,
+          lookbackDays: cached.lookbackDays,
+          metrics: cached.metrics,
+          failures: cached.failures,
+        }
+      : null,
+  };
+});
 
 riskMonitorLoop.setNotifier(async (message, dbUserId) => {
   try {
@@ -1234,6 +1271,7 @@ This bot now includes powerful freqtrade-inspired features:
 /livetrade kill - Kill switch: stop, close all live positions
 /livetrade resume - Lift a halt and reset risk baselines
 /livetrade status - Show risk limits and halt state
+/dashboard - Open the web dashboard (admin)
 /stoptrading - Stop paper trading
 /portfolio - View paper trading portfolio
 /performance - View trading performance
@@ -1303,6 +1341,7 @@ bot.command('help', (ctx) => {
 /livetrade kill - Kill switch: stop, close all live positions
 /livetrade resume - Lift a halt and reset risk baselines
 /livetrade status - Show risk limits and halt state
+/dashboard - Open the web dashboard (admin)
 /stoptrading - Stop current paper trading session
 /portfolio - View current positions and balance
 /performance - Detailed performance metrics
@@ -3802,6 +3841,28 @@ bot.command('liveportfolio', async (ctx) => {
     logger.error({ err: error }, 'liveportfolio command error:');
     return ctx.reply(`❌ Gagal ambil live portfolio: ${(error as Error).message}`);
   }
+});
+
+// F8-28: /dashboard sends a one-click login link (admin only, private chat).
+bot.command('dashboard', async (ctx) => {
+  const adminChat = process.env.ADMIN_CHAT_ID;
+  const requesterChat = String(ctx.chat?.id || '');
+  if (!adminChat || requesterChat !== adminChat) {
+    return ctx.reply('❌ Unauthorized. Command ini khusus admin.');
+  }
+  const issued = issueDashboardToken(ctx.from?.id ?? '');
+  if (!issued.ok) {
+    return ctx.reply(
+      issued.error === 'API_JWT_SECRET is not set'
+        ? '⚠️ Dashboard belum aktif: isi API_JWT_SECRET di .env lalu restart bot.'
+        : '❌ Akun ini tidak terdaftar di ADMIN_CHAT_ID.'
+    );
+  }
+  const expires = new Date(issued.expiresAt * 1000).toLocaleString('id-ID');
+  return ctx.reply(
+    `🖥️ Web dashboard\n${dashboardUrl(issued.token)}\n\nLink ini berisi token login sampai ${expires}. Jangan dibagikan.`,
+    { link_preview_options: { is_disabled: true } }
+  );
 });
 
 bot.command('livetrade', async (ctx) => {

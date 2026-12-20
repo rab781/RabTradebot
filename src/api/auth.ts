@@ -112,9 +112,41 @@ export function requireJwt(req: Request, res: Response, next: NextFunction): voi
     }
     const header = req.headers.authorization || '';
     const match = /^Bearer\s+(\S+)$/i.exec(header);
-    if (!match || !verifyJwt(match[1], jwtKey)) {
+    const payload = match ? verifyJwt(match[1], jwtKey) : null;
+    if (!payload) {
         res.status(401).json({ error: 'Valid bearer token required' });
         return;
     }
+    res.locals.userId = payload.sub;
     next();
+}
+
+export type DashboardTokenResult =
+    | { ok: true; token: string; expiresAt: number }
+    | { ok: false; error: string };
+
+/**
+ * Issues a dashboard token for a Telegram user already trusted by the bot
+ * (the /dashboard command). Only ids in ADMIN_CHAT_ID qualify, and only when
+ * API_JWT_SECRET is set. No login secret is needed: Telegram identified the user.
+ */
+export function issueDashboardToken(
+    telegramUserId: number | string,
+    env: NodeJS.ProcessEnv = process.env,
+    nowSeconds: number = Math.floor(Date.now() / 1000)
+): DashboardTokenResult {
+    const jwtKey = env.API_JWT_SECRET || '';
+    if (!jwtKey) return { ok: false, error: 'API_JWT_SECRET is not set' };
+    const id = String(telegramUserId).trim();
+    if (!id || !allowedUserIds(env).includes(id)) return { ok: false, error: 'User is not an admin' };
+    const { token, expiresAt } = signJwt(id, jwtKey, nowSeconds);
+    return { ok: true, token, expiresAt };
+}
+
+/** Builds the dashboard link. The token goes in the URL fragment, which browsers never send to the server. */
+export function dashboardUrl(token: string, env: NodeJS.ProcessEnv = process.env): string {
+    const port = Number(env.WEB_PORT || 3000);
+    const base = (env.WEB_DASHBOARD_URL || `http://localhost:${port}/dashboard/`).trim();
+    const withSlash = base.endsWith('/') ? base : `${base}/`;
+    return `${withSlash}#token=${encodeURIComponent(token)}`;
 }

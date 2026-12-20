@@ -140,6 +140,7 @@ charts/
 *.html
 # Dashboard entry page is source, not a generated file
 !public/index.html
+!src/web/index.html
 
 # VS Code settings
 .vscode/
