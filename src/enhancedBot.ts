@@ -1,3 +1,4 @@
+import './utils/telegrafUploadFix'; // must run before any photo/document upload
 import { Telegraf, Markup } from 'telegraf';
 import { config } from 'dotenv';
 import { TechnicalAnalyzer } from './services/technicalAnalyzer';
