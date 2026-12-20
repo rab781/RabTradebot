@@ -1,16 +1,50 @@
-// F8-21 (MVP): saved backtest results from the database. Running a backtest from the
-// browser needs a job queue in the backend and is left for later.
+// F8-21/F8-22: run a backtest of the live strategy from the browser (queued on the
+// bot, polled for status) and list the saved results from the database.
 import type { Page } from '../main';
-import { BacktestResultView, describeApiError, getJson } from '../api';
-import { formatNumber, formatPct, formatTime, toneOf } from '../format';
-import { addEmptyRow, addRow, byId, clear, mountTemplate, setBanner, setText } from '../ui';
+import { BacktestJobView, BacktestResultView, describeApiError, getJson, postJson } from '../api';
+import { formatMoney, formatNumber, formatPct, formatTime, normalizeSymbol, toneOf } from '../format';
+import { addEmptyRow, addRow, byId, clear, fillList, mountTemplate, setBadge, setBanner, setText, Tone } from '../ui';
 
 const LIMIT = 100;
+const JOB_POLL_MS = 3000;
+const MIN_DAYS = 7;
+const MAX_DAYS = 1460;
+
+const PHASE_LABEL: Record<BacktestJobView['phase'], [string, Tone]> = {
+    queued: ['QUEUED', 'neutral'],
+    downloading: ['DOWNLOADING', 'warn'],
+    backtesting: ['RUNNING', 'warn'],
+    saving: ['SAVING', 'warn'],
+    done: ['DONE', 'good'],
+    failed: ['FAILED', 'bad'],
+};
+
+const PHASE_TEXT: Record<BacktestJobView['phase'], string> = {
+    queued: 'Waiting for the backtest ahead of it',
+    downloading: 'Downloading candles',
+    backtesting: 'Running the backtest',
+    saving: 'Saving the result',
+    done: 'Finished and saved',
+    failed: 'Failed',
+};
 
 const TEMPLATE = `
   <section class="card">
+    <div class="title-row"><h2>Run backtest</h2><span id="jobBadge" class="badge neutral">IDLE</span></div>
+    <p class="muted" id="runNote">Backtests the live strategy, long only, with a fixed 100 USDT stake of 1000, the same as /backtest in Telegram. One runs at a time.</p>
+    <div class="symbol-row">
+      <label for="runSymbol" class="muted">Symbol</label>
+      <input id="runSymbol" type="text" maxlength="20" value="BTCUSDT" />
+      <label for="runDays" class="muted">Days</label>
+      <input id="runDays" type="number" min="${MIN_DAYS}" max="${MAX_DAYS}" step="1" value="365" />
+      <button id="runButton" type="button">Run</button>
+    </div>
+    <dl id="jobList"></dl>
+  </section>
+
+  <section class="card">
     <div class="title-row"><h2>Saved backtest results</h2><span id="resultCount" class="badge neutral">0</span></div>
-    <p class="muted">Results saved by /backtest and by the live qualification gate, newest first. Run a new backtest from Telegram.</p>
+    <p class="muted">Results saved by /backtest and by the live qualification gate, newest first.</p>
     <div class="symbol-row">
       <label for="strategyFilter" class="muted">Strategy</label>
       <input id="strategyFilter" type="text" maxlength="60" placeholder="All" class="keep-case" />
@@ -32,6 +66,87 @@ function day(value: string): string {
 
 export function createPage(): Page {
     let strategy = '';
+    let jobId: string | null = null;
+    let jobTimer: number | null = null;
+
+    function stopPolling(): void {
+        if (jobTimer !== null) window.clearInterval(jobTimer);
+        jobTimer = null;
+    }
+
+    function renderJob(job: BacktestJobView): void {
+        const [label, tone] = PHASE_LABEL[job.phase];
+        setBadge(byId('jobBadge'), label, tone);
+        const active = job.phase !== 'done' && job.phase !== 'failed';
+        byId<HTMLButtonElement>('runButton').disabled = active;
+
+        const rows: Array<[string, string | { text: string; tone: Tone }]> = [
+            ['Backtest', `${job.symbol}, last ${job.days} days`],
+            ['Status', job.phase === 'queued' && job.position > 0 ? `${PHASE_TEXT.queued} (${job.position} ahead)` : PHASE_TEXT[job.phase]],
+            ['Started', formatTime(job.startedAt)],
+        ];
+        if (job.error) rows.push(['Error', { text: job.error, tone: 'bad' }]);
+        const r = job.summary;
+        if (r) {
+            rows.push(
+                ['Strategy', `${r.strategy} (${r.timeframe})`],
+                ['Trades', String(r.totalTrades)],
+                ['Net result', { text: `${formatMoney(r.totalProfit, true)} USDT (${formatPct(r.totalProfitPct, true)})`, tone: toneOf(r.totalProfit) }],
+                ['Profit factor', r.profitFactor === null ? '—' : formatNumber(r.profitFactor, 2)],
+                ['Win rate', formatPct(r.winRate, false, 1)],
+                ['Max drawdown', formatPct(r.maxDrawdownPct)],
+                ['Final balance', `${formatMoney(r.finalBalance)} of ${formatMoney(r.startingBalance)} USDT`]
+            );
+        }
+        if (job.finishedAt) rows.push(['Finished', formatTime(job.finishedAt)]);
+        fillList(byId('jobList'), rows);
+    }
+
+    async function pollJob(): Promise<void> {
+        if (!jobId) return;
+        try {
+            const job = await getJson<BacktestJobView>(`/api/backtest/status?jobId=${encodeURIComponent(jobId)}`);
+            renderJob(job);
+            if (job.phase === 'done' || job.phase === 'failed') {
+                stopPolling();
+                if (job.phase === 'done') await load();
+                setBanner(
+                    job.phase === 'done' ? `Backtest of ${job.symbol} finished and saved.` : `Backtest of ${job.symbol} failed: ${job.error}`,
+                    job.phase === 'failed'
+                );
+            }
+        } catch (error) {
+            stopPolling();
+            byId<HTMLButtonElement>('runButton').disabled = false;
+            setBanner(`Could not read backtest status: ${describeApiError(error)}`, true);
+        }
+    }
+
+    async function run(): Promise<void> {
+        const symbol = normalizeSymbol(byId<HTMLInputElement>('runSymbol').value);
+        const days = Number(byId<HTMLInputElement>('runDays').value);
+        if (!symbol) {
+            setBanner('Symbol must be 5-20 letters or digits, for example BTCUSDT.', true);
+            return;
+        }
+        if (!Number.isInteger(days) || days < MIN_DAYS || days > MAX_DAYS) {
+            setBanner(`Days must be a whole number from ${MIN_DAYS} to ${MAX_DAYS}.`, true);
+            return;
+        }
+        const button = byId<HTMLButtonElement>('runButton');
+        button.disabled = true;
+        try {
+            const job = await postJson<BacktestJobView>('/api/backtest/run', { symbol, days });
+            jobId = job.id;
+            renderJob(job);
+            setBanner(`Backtest of ${symbol} over ${days} days started.`, false);
+            stopPolling();
+            jobTimer = window.setInterval(() => void pollJob(), JOB_POLL_MS);
+        } catch (error) {
+            button.disabled = false;
+            setBanner(`Could not start the backtest: ${describeApiError(error)}`, true);
+        }
+    }
 
     function render(rows: BacktestResultView[]): void {
         const body = byId('resultsBody');
@@ -65,11 +180,20 @@ export function createPage(): Page {
 
     return {
         title: 'Backtest',
-        subtitle: 'Saved backtest results. Read only.',
+        subtitle: 'Run a backtest of the live strategy and compare saved results. No orders are placed.',
         pollMs: 60_000,
-        loadedText: 'Backtest results loaded. Read only.',
+        loadedText: 'Backtest results loaded.',
         mount(container) {
             mountTemplate(container, TEMPLATE);
+            fillList(byId('jobList'), [['Status', 'No backtest started from this page yet']]);
+            const symbolInput = byId<HTMLInputElement>('runSymbol');
+            symbolInput.addEventListener('input', () => (symbolInput.value = symbolInput.value.toUpperCase()));
+            for (const id of ['runSymbol', 'runDays']) {
+                byId(id).addEventListener('keydown', (e) => {
+                    if ((e as KeyboardEvent).key === 'Enter') void run();
+                });
+            }
+            byId('runButton').addEventListener('click', () => void run());
             const input = byId<HTMLInputElement>('strategyFilter');
             const apply = () => {
                 strategy = input.value.trim();
@@ -81,5 +205,6 @@ export function createPage(): Page {
             byId('applyStrategy').addEventListener('click', apply);
         },
         refresh: load,
+        unmount: stopPolling,
     };
 }

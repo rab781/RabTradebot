@@ -35,7 +35,8 @@ import { BinanceService } from './services/binanceService';
 import { binanceOrderService } from './services/binanceOrderService';
 import { realTradingEngine, RiskParams } from './services/realTradingEngine';
 import { riskMonitorLoop } from './services/riskMonitorLoop';
-import { setLiveStatusProvider } from './api/apiRouter';
+import { setBacktestJobQueue, setLiveStatusProvider } from './api/apiRouter';
+import { BacktestJobQueue, equityFromTrades } from './services/backtestJobs';
 import { issueDashboardToken, dashboardUrl } from './api/auth';
 import { liveRiskGuard } from './services/liveRiskGuard';
 import { LiveEntrySignalService } from './services/liveEntrySignal';
@@ -529,6 +530,30 @@ setLiveStatusProvider(async (telegramUserId) => {
       : null,
   };
 });
+
+// F8-22: backtests started from the web dashboard run the same code as /backtest.
+setBacktestJobQueue(
+  new BacktestJobQueue(async ({ symbol, days }, report) => {
+    const { result, strategy, config } = await runLiveStrategyBacktest(symbol, days, 'dashboard_backtest', report);
+    const finite = (v: number) => (Number.isFinite(v) ? v : null);
+    return {
+      strategy: strategy.name,
+      timeframe: strategy.timeframe,
+      startDate: result.startDate.toISOString(),
+      endDate: result.endDate.toISOString(),
+      totalTrades: result.totalTrades,
+      winRate: result.winRate,
+      profitFactor: finite(result.profitFactor),
+      totalProfit: result.totalProfit,
+      totalProfitPct: result.totalProfitPct,
+      maxDrawdownPct: result.maxDrawdownPct,
+      sharpeRatio: finite(result.sharpeRatio),
+      startingBalance: config.startingBalance,
+      finalBalance: result.finalBalance,
+      equityCurve: equityFromTrades(result.trades || [], config.startingBalance),
+    };
+  })
+);
 
 riskMonitorLoop.setNotifier(async (message, dbUserId) => {
   try {
@@ -1812,6 +1837,115 @@ ${recommendation.reasoning.map((reason: string, index: number) => `${index + 1}.
 // NEW FREQTRADE-INSPIRED COMMANDS
 
 // Backtest command
+/**
+ * Backtest of the live strategy (long-only, fixed 100 USDT stake of 1000) over the
+ * last `days`, saved to the database. Shared by /backtest and the web dashboard.
+ */
+async function runLiveStrategyBacktest(
+  symbol: string,
+  days: number,
+  source: string,
+  report?: (phase: 'downloading' | 'backtesting' | 'saving') => void
+) {
+  // Same strategy code as live entries, long-only like Spot, on its own timeframe.
+  // Fixed 100 USDT stake of 1000, like live sizing (~10% of balance per trade).
+  const btStrategy = longOnlyCopy(liveStrategy, { stakeAmount: 100 });
+  const btTimeframe = btStrategy.timeframe;
+
+  // Download historical data
+  const endDate = new Date();
+  const startDate = new Date(endDate.getTime() - days * 24 * 60 * 60 * 1000);
+
+  const dataConfig: HistoricalDataConfig = {
+    symbol: symbol,
+    timeframe: btTimeframe,
+    startDate: startDate,
+    endDate: endDate,
+    limit: 1000,
+  };
+
+  report?.('downloading');
+  const historicalData = await dataManager.downloadHistoricalData(dataConfig);
+
+  if (historicalData.length < btStrategy.startupCandleCount + 100) {
+    throw new Error(`Insufficient historical data for backtesting (${historicalData.length} ${btTimeframe} candles)`);
+  }
+
+  // Configure and run backtest
+  const backtestConfig = {
+    strategy: btStrategy.name,
+    timerange: `${startDate.toISOString().split('T')[0]}..${endDate.toISOString().split('T')[0]}`,
+    timeframe: btTimeframe,
+    maxOpenTrades: 3,
+    stakeAmount: 100,
+    startingBalance: 1000,
+    feeOpen: 0.001,
+    feeClose: 0.001,
+    enableProtections: false,
+    dryRunWallet: 1000,
+  };
+
+  const backtestEngine = new BacktestEngine(btStrategy, backtestConfig);
+  report?.('backtesting');
+  const result = await backtestEngine.runBacktest(historicalData);
+  report?.('saving');
+
+  // Save backtest result to database
+  try {
+    await db.saveBacktestResult({
+      strategyName: btStrategy.name,
+      symbol,
+      timeframe: btTimeframe,
+      startDate: result.startDate,
+      endDate: result.endDate,
+      initialBalance: backtestConfig.startingBalance,
+      finalBalance: result.finalBalance,
+      totalProfit: result.totalProfit,
+      totalProfitPct: result.totalProfitPct,
+      totalTrades: result.totalTrades,
+      winRate: result.winRate,
+      profitFactor: result.profitFactor,
+      sharpeRatio: result.sharpeRatio,
+      maxDrawdown: result.maxDrawdownPct,
+      maxDrawdownPct: result.maxDrawdownPct,
+      trades: result.trades || [],
+      equityCurve: [],
+    });
+
+    // Auto-save strategy metrics
+    await db.saveStrategyMetricsFromBacktest({
+      strategyName: btStrategy.name,
+      symbol,
+      timeframe: btTimeframe,
+      startDate: result.startDate,
+      endDate: result.endDate,
+      totalTrades: result.totalTrades,
+      profitableTrades: result.profitableTrades,
+      lossTrades: result.lossTrades,
+      winRate: result.winRate,
+      totalProfit: result.totalProfit,
+      profitFactor: result.profitFactor,
+      sharpeRatio: result.sharpeRatio,
+      maxDrawdownPct: result.maxDrawdownPct,
+      calmarRatio: result.calmarRatio,
+      avgTradeDuration: result.avgTradeDuration,
+      bestTrade: result.bestTrade?.profit,
+      worstTrade: result.worstTrade?.profit,
+    });
+  } catch (dbError) {
+    logger.error({ err: dbError }, 'Error saving backtest to database:');
+    await db.logError({
+      level: 'ERROR',
+      source,
+      message: `Failed to save backtest result: ${(dbError as Error).message}`,
+      stackTrace: (dbError as Error).stack,
+      symbol,
+    });
+  }
+
+  return { result, strategy: btStrategy, config: backtestConfig };
+}
+
 bot.command('backtest', async (ctx) => {
   const args = ctx.message.text.split(' ');
   const symbol = args[1]?.toUpperCase();
@@ -1826,103 +1960,12 @@ bot.command('backtest', async (ctx) => {
   }
 
   try {
-    // Same strategy code as live entries, long-only like Spot, on its own timeframe.
-    // Fixed 100 USDT stake of 1000, like live sizing (~10% of balance per trade).
-    const btStrategy = longOnlyCopy(liveStrategy, { stakeAmount: 100 });
-    const btTimeframe = btStrategy.timeframe;
     ctx.reply(`🔄 Starting backtest for ${symbol} over ${days} days...`);
-
-    // Download historical data
-    const endDate = new Date();
-    const startDate = new Date(endDate.getTime() - days * 24 * 60 * 60 * 1000);
-
-    const dataConfig: HistoricalDataConfig = {
-      symbol: symbol,
-      timeframe: btTimeframe,
-      startDate: startDate,
-      endDate: endDate,
-      limit: 1000,
-    };
-
-    const historicalData = await dataManager.downloadHistoricalData(dataConfig);
-
-    if (historicalData.length < btStrategy.startupCandleCount + 100) {
-      return ctx.reply('❌ Insufficient historical data for backtesting');
-    }
-
-    // Configure and run backtest
-    const backtestConfig = {
-      strategy: btStrategy.name,
-      timerange: `${startDate.toISOString().split('T')[0]}..${endDate.toISOString().split('T')[0]}`,
-      timeframe: btTimeframe,
-      maxOpenTrades: 3,
-      stakeAmount: 100,
-      startingBalance: 1000,
-      feeOpen: 0.001,
-      feeClose: 0.001,
-      enableProtections: false,
-      dryRunWallet: 1000,
-    };
-
-    const backtestEngine = new BacktestEngine(btStrategy, backtestConfig);
-    const result = await backtestEngine.runBacktest(historicalData);
+    const { result, strategy: btStrategy, config: backtestConfig } = await runLiveStrategyBacktest(symbol, days, 'backtest_command');
 
     // Store result in user session
     const session = getUserSession(ctx.message.from.id);
     session.lastBacktest = result;
-
-    // Save backtest result to database
-    try {
-      await db.saveBacktestResult({
-        strategyName: btStrategy.name,
-        symbol,
-        timeframe: btTimeframe,
-        startDate: result.startDate,
-        endDate: result.endDate,
-        initialBalance: backtestConfig.startingBalance,
-        finalBalance: result.finalBalance,
-        totalProfit: result.totalProfit,
-        totalProfitPct: result.totalProfitPct,
-        totalTrades: result.totalTrades,
-        winRate: result.winRate,
-        profitFactor: result.profitFactor,
-        sharpeRatio: result.sharpeRatio,
-        maxDrawdown: result.maxDrawdownPct,
-        maxDrawdownPct: result.maxDrawdownPct,
-        trades: result.trades || [],
-        equityCurve: [],
-      });
-
-      // Auto-save strategy metrics
-      await db.saveStrategyMetricsFromBacktest({
-        strategyName: btStrategy.name,
-        symbol,
-        timeframe: btTimeframe,
-        startDate: result.startDate,
-        endDate: result.endDate,
-        totalTrades: result.totalTrades,
-        profitableTrades: result.profitableTrades,
-        lossTrades: result.lossTrades,
-        winRate: result.winRate,
-        totalProfit: result.totalProfit,
-        profitFactor: result.profitFactor,
-        sharpeRatio: result.sharpeRatio,
-        maxDrawdownPct: result.maxDrawdownPct,
-        calmarRatio: result.calmarRatio,
-        avgTradeDuration: result.avgTradeDuration,
-        bestTrade: result.bestTrade?.profit,
-        worstTrade: result.worstTrade?.profit,
-      });
-    } catch (dbError) {
-      logger.error({ err: dbError }, 'Error saving backtest to database:');
-      await db.logError({
-        level: 'ERROR',
-        source: 'backtest_command',
-        message: `Failed to save backtest result: ${(dbError as Error).message}`,
-        stackTrace: (dbError as Error).stack,
-        symbol,
-      });
-    }
 
     // Format results
     const resultMessage = `

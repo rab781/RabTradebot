@@ -41,15 +41,27 @@ export function describeApiError(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
-export async function getJson<T>(path: string): Promise<T> {
+export function getJson<T>(path: string): Promise<T> {
+    return requestJson<T>('GET', path);
+}
+
+export function postJson<T>(path: string, body: unknown): Promise<T> {
+    return requestJson<T>('POST', path, body);
+}
+
+async function requestJson<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
     const token = getToken();
     if (!token) throw new ApiError(401, 'No token');
 
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
+        const headers: Record<string, string> = { Accept: 'application/json', Authorization: `Bearer ${token}` };
+        if (body !== undefined) headers['Content-Type'] = 'application/json';
         const res = await fetch(path, {
-            headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+            method,
+            headers,
+            body: body === undefined ? undefined : JSON.stringify(body),
             cache: 'no-store',
             signal: controller.signal,
         });
@@ -152,6 +164,36 @@ export interface BacktestResultView {
     maxDrawdown: number; // percent
     params: unknown;
     createdAt: string;
+}
+
+export type BacktestJobPhase = 'queued' | 'downloading' | 'backtesting' | 'saving' | 'done' | 'failed';
+
+export interface BacktestJobView {
+    id: string;
+    symbol: string;
+    days: number;
+    phase: BacktestJobPhase;
+    queuedAt: string;
+    startedAt: string | null;
+    finishedAt: string | null;
+    position: number;
+    error: string | null;
+    summary: {
+        strategy: string;
+        timeframe: string;
+        startDate: string;
+        endDate: string;
+        totalTrades: number;
+        winRate: number; // percent
+        profitFactor: number | null;
+        totalProfit: number;
+        totalProfitPct: number;
+        maxDrawdownPct: number;
+        sharpeRatio: number | null;
+        startingBalance: number;
+        finalBalance: number;
+        equityCurve: Array<{ time: string; equity: number }>;
+    } | null;
 }
 
 export interface SignalView {

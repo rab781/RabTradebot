@@ -18,11 +18,13 @@
 | 5 | Strategy Optimization | ✅ Done | +8 pts | 100% |
 | 6 | Production Infrastructure | ✅ Done | +3 pts | 100% |
 | 7 | Multi-Agent LLM Intelligence | ⏳ Pending | +10 pts | 0% |
-| 8 | Web Dashboard (Kinetic Observatory) | ⏳ Pending | +10 pts | 0% |
-| 9 | Analysis Pipeline Hardening | ⏳ Pending | +5 pts | 0% |
-| 10 | News Intelligence Upgrade | ⏳ Pending | +5 pts | 0% |
+| 8 | Web Dashboard (Kinetic Observatory) | 🔄 In Progress | +10 pts | 75% (21/28) |
+| 9 | Analysis Pipeline Hardening | 🔄 In Progress | +5 pts | 83% (15/18) |
+| 10 | News Intelligence Upgrade | 🔄 In Progress | +5 pts | 61% (11/18) |
 
-**Scorecard Saat Ini: 97 / 100** ✅ (Fase 0 + Fase 1 + Fase 2 + Fase 3 + Fase 4 + Fase 5 + Fase 6 complete)
+**Scorecard Saat Ini: 97 / 100** ✅ (Fase 0 + Fase 1 + Fase 2 + Fase 3 + Fase 4 + Fase 5 + Fase 6 complete; Fase 8, 9, 10 sebagian; Fase 7 belum dimulai)
+
+> **Progress per 2026-12-20:** persentase Fase 8–10 dihitung dari jumlah checklist `[x]` per fase. Fase 7 menunggu `CHUTES_API_KEY`.
 
 > **Note:** Fase 7 menambah dimensi baru sistem (LLM-based multi-agent reasoning). Total target nilai naik dari 100 → ~110/100 (bonus tier).
 > **Note:** Fase 8 menambah Web Dashboard berbasis Stitch design system ("Kinetic Observatory"). Target akhir: **120/100** (ultra bonus tier).
@@ -822,33 +824,33 @@
 
 ### 8.2 Frontend Setup (Vite + TypeScript)
 
-- [ ] **[F8-10]** Init Vite project di `src/web/`
+- [x] **[F8-10]** Init Vite project di `src/web/` _(Selesai 2026-12-20: `src/web/vite.config.mjs` (base `/dashboard/`, output `dist/web`), tsconfig sendiri, `npm run typecheck:web`)_
   ```
   cd src/web && npx create-vite@latest . -- --template vanilla-ts
   ```
   - Build output ke `dist/web/` (buka dari `webServer.ts`)
 
-- [ ] **[F8-11]** Implementasi Design System dari Stitch ke CSS
+- [x] **[F8-11]** Implementasi Design System dari Stitch ke CSS _(Selesai dengan perubahan 2026-12-20: MVP memakai `public/dashboard.css` dashboard lama (keputusan "MVP gaya lama"), bukan desain Stitch; tambahan di `src/web/src/app.css`)_
   - Buat `src/web/src/styles/design-system.css`
   - CSS variables sesuai `designTheme`: `--color-primary: #00F2FF`, dll.
   - Fonts: import Space Grotesk + Inter dari Google Fonts
   - Utility classes: `.surface`, `.surface-bright`, `.chip-buy`, `.chip-sell`
 
-- [ ] **[F8-12]** Buat layout shell dengan sidebar navigasi
+- [x] **[F8-12]** Buat layout shell dengan sidebar navigasi _(Selesai dengan perubahan 2026-12-20: navigasi atas `<nav>` dengan 4 halaman dan indikator FRESH/STALE, bukan sidebar)_
   - Sidebar: Logo RabTradebot, nav links ke 4 halaman, status bot (online/offline dot)
   - Layout mengikuti desain Stitch: sidebar kiri + main content kanan
   - Responsive: collapse sidebar di layar < 1200px
 
-- [ ] **[F8-13]** Implementasi routing client-side (hash-based, tanpa framework)
+- [x] **[F8-13]** Implementasi routing client-side (hash-based, tanpa framework) _(Selesai 2026-12-20: `#/dashboard`, `#/portfolio`, `#/backtest`, `#/signals`, lazy import per halaman)_
   - Route: `#/dashboard`, `#/ai-analysis`, `#/backtesting`, `#/portfolio`
   - Lazy load setiap halaman via dynamic import
 
-- [ ] **[F8-14]** Buat `ApiClient` class di `src/web/src/api/apiClient.ts`
+- [x] **[F8-14]** Buat `ApiClient` class di `src/web/src/api/apiClient.ts` _(Selesai 2026-12-20: `src/web/src/api.ts` (`getJson`/`postJson`, timeout 15 detik). 401 menghapus token dan menampilkan banner "Not signed in", bukan redirect)_
   - Wrapper untuk semua HTTP calls ke `/api/*`
   - Auto-attach JWT token dari localStorage
   - Error handling: 401 → redirect ke login, 500 → show toast
 
-- [ ] **[F8-15]** Buat `WebSocketClient` class di `src/web/src/api/wsClient.ts`
+- [x] **[F8-15]** Buat `WebSocketClient` class di `src/web/src/api/wsClient.ts` _(Selesai 2026-12-20: `src/web/src/ws.ts`, backoff sampai 30 detik, berhenti saat close 4401)_
   - Connect ke `/ws/market`
   - Auto-reconnect dengan exponential backoff
   - Event emitter: `on('ticker', callback)`
@@ -857,7 +859,7 @@
 
 > **Reference:** Stitch Screen ID `616abb0c0959481492038ad05f78bcf3`
 
-- [ ] **[F8-16]** Buat `src/web/src/pages/dashboard.ts`
+- [x] **[F8-16]** Buat `src/web/src/pages/dashboard.ts` _(Selesai 2026-12-20: saldo, unrealized P&L live, kartu strategi live (`GET /api/live/status`), kualifikasi, posisi terbuka, 10 trade tertutup terakhir. Belum: animasi flash harga, daftar order)_
   - **Widget: Live Price Ticker** — harga real-time via WebSocket, animasi flash saat harga berubah
   - **Widget: Account Balance** — total balance, available margin, unrealized PnL
   - **Widget: Open Positions** — tabel posisi aktif dengan unrealized PnL, SL/TP levels
@@ -875,7 +877,7 @@
 
 > **Reference:** Stitch Screen ID `3937523f7d774ee7b5abaa5524abea64`
 
-- [ ] **[F8-19]** Buat `src/web/src/pages/aiAnalysis.ts`
+- [ ] **[F8-19]** Buat `src/web/src/pages/aiAnalysis.ts` _(🟡 Sebagian 2026-12-20: halaman Signals (tabel sinyal + confidence). Sentiment gauge, agent card, ML stats belum)_
   - **Widget: Sentiment Gauge** — donut chart menunjukkan skor sentimen (-1 hingga +1)
   - **Widget: Agent Decision Card** — output terakhir dari multi-agent (jika Fase 7 aktif)
   - **Widget: Signal Timeline** — list sinyal terakhir dengan timestamp dan confidence bar
@@ -890,13 +892,13 @@
 
 > **Reference:** Stitch Screen ID `cbb47c5408fd43ada3df476b8e7ed0a4`
 
-- [ ] **[F8-21]** Buat `src/web/src/pages/backtesting.ts`
+- [ ] **[F8-21]** Buat `src/web/src/pages/backtesting.ts` _(🟡 Sebagian 2026-12-20: halaman Backtest berisi form Run (symbol + hari; timeframe dan parameter mengikuti strategi live) dan tabel hasil dengan filter strategi. Equity curve dan distribusi trade belum)_
   - **Widget: Backtest Config Form** — input: symbol, timeframe, start/end date, strategy params
   - **Widget: Results Comparison Table** — semua backtest results dari DB, sortable
   - **Widget: Equity Curve Chart** — TradingView lightweight chart dari `equityCurve[]` data
   - **Widget: Trade Distribution** — bar chart: win/loss/BE per bulan
 
-- [ ] **[F8-22]** Implementasi "Run Backtest" via API
+- [x] **[F8-22]** Implementasi "Run Backtest" via API _(Selesai 2026-12-20: `src/services/backtestJobs.ts` (antrian satu per satu, maks 3 menunggu, di memori), `POST /api/backtest/run`, `GET /api/backtest/status`, `GET /api/backtest/jobs`; polling 3 detik dengan status per fase (downloading, running, saving) sebagai pengganti progress bar. Kode backtest sama dengan /backtest)_
   - `POST /api/backtest/run` — trigger backtest di backend
   - Polling hasil via `GET /api/backtest/status?jobId=X` setiap 3 detik
   - Tampilkan progress bar selama backtest berjalan
@@ -905,34 +907,34 @@
 
 > **Reference:** Stitch Screen ID `da41b9f28d074bb58d10aa0e5edf49e5`
 
-- [ ] **[F8-23]** Buat `src/web/src/pages/portfolio.ts`
+- [ ] **[F8-23]** Buat `src/web/src/pages/portfolio.ts` _(🟡 Sebagian 2026-12-20: equity curve SVG (tanpa overlay BTC), PF, win rate, drawdown, riwayat trade dengan filter symbol. Sortino, Calmar, heatmap bulanan belum)_
   - **Widget: Equity Curve** — chart performa sepanjang waktu, overlay dengan benchmark BTC
   - **Widget: Performance Stats** — Sharpe ratio, Sortino, Max Drawdown, Calmar ratio
   - **Widget: Trade History Table** — semua closed trades, filterable by symbol/date/profit
   - **Widget: Monthly Returns Heatmap** — tabel bulan × tahun dengan warna green/red
 
-- [ ] **[F8-24]** Implementasi export data
+- [ ] **[F8-24]** Implementasi export data _(🟡 Sebagian 2026-12-20: Export CSV selesai (aman dari formula spreadsheet). Export PDF belum)_
   - **[Export CSV]** — download trade history sebagai CSV
   - **[Export PDF]** — print-friendly performance report (browser print API)
 
 ### 8.7 Integrasi & Deployment
 
-- [ ] **[F8-25]** Update `src/webServer.ts` — serve static files dari `dist/web/`
+- [x] **[F8-25]** Update `src/webServer.ts` — serve static files dari `dist/web/` _(Selesai 2026-12-20: `express.static` di `/dashboard`, index.html no-cache, aset immutable)_
   ```ts
   app.use('/dashboard', express.static(path.join(__dirname, '../dist/web')))
   app.get('/dashboard/*', (req, res) => res.sendFile(path.join(__dirname, '../dist/web/index.html')))
   ```
 
-- [ ] **[F8-26]** Tambah npm script di `package.json`:
+- [x] **[F8-26]** Tambah npm script di `package.json`: _(Selesai 2026-12-20: `build:web`, `dev:web`, `typecheck:web`; `npm run build` ikut membangun web)_
   - `"build:web": "cd src/web && vite build --outDir ../../dist/web"`
   - `"dev:web": "cd src/web && vite --port 3001"`
   - `"build:all": "npm run build && npm run build:web"`
 
-- [ ] **[F8-27]** Update `ecosystem.config.js` (dari Fase 6)
+- [x] **[F8-27]** Update `ecosystem.config.js` (dari Fase 6) _(Selesai dengan perubahan 2026-12-20: `WEB_DASHBOARD_URL` dibaca dari .env (default localhost), /dashboard ada di /help dan /start)_
   - Tambah env var `WEB_DASHBOARD_URL` untuk link di Telegram bot
   - Bot kirim link dashboard di welcome message dan `/help` command
 
-- [ ] **[F8-28]** Tambah command `/dashboard` di `enhancedBot.ts`
+- [x] **[F8-28]** Tambah command `/dashboard` di `enhancedBot.ts` _(Selesai 2026-12-20: admin only (ADMIN_CHAT_ID), token 24 jam di fragment URL, butuh `API_JWT_SECRET`)_
   - Return: link ke web dashboard dengan JWT token yang sudah di-embed (one-click login)
   - Format: `https://your-domain.com/dashboard#token=<jwt>`
 

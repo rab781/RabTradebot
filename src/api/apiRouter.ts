@@ -11,6 +11,7 @@ import { binanceOrderService } from '../services/binanceOrderService';
 import { PublicCryptoService } from '../services/publicCryptoService';
 import BotStateManager from '../services/botStateManager';
 import { logger } from '../utils/logger';
+import { BacktestJobQueue, parseBacktestRequest } from '../services/backtestJobs';
 
 export interface ListQuery {
     status?: 'OPEN' | 'CLOSED';
@@ -249,6 +250,13 @@ export function setLiveStatusProvider(provider: LiveStatusProvider | null): void
     liveStatusProvider = provider;
 }
 
+let backtestJobs: BacktestJobQueue | null = null;
+
+/** The bot registers the queue at startup; it owns the live strategy the jobs run. */
+export function setBacktestJobQueue(queue: BacktestJobQueue | null): void {
+    backtestJobs = queue;
+}
+
 function fail(res: Response, error: unknown, label: string): void {
     logger.error(`[api] ${label} failed: ${(error as Error)?.message ?? error}`);
     res.status(500).json({ error: 'An internal server error occurred' });
@@ -393,6 +401,48 @@ export function createApiRouter(): Router {
         } catch (error) {
             fail(res, error, 'GET /signals');
         }
+    });
+
+    // F8-22: POST /api/backtest/run {symbol, days} -> 202 with the queued job
+    router.post('/backtest/run', (req: Request, res: Response) => {
+        if (!backtestJobs) {
+            res.status(503).json({ error: 'Backtests are not available yet' });
+            return;
+        }
+        const parsed = parseBacktestRequest(req.body);
+        if ('error' in parsed) {
+            res.status(400).json({ error: parsed.error });
+            return;
+        }
+        const submitted = backtestJobs.submit(parsed);
+        if (!submitted.ok) {
+            res.status(429).json({ error: submitted.error });
+            return;
+        }
+        res.status(202).json(submitted.job);
+    });
+
+    // F8-22: GET /api/backtest/status?jobId=X
+    router.get('/backtest/status', (req: Request, res: Response) => {
+        if (!backtestJobs) {
+            res.status(503).json({ error: 'Backtests are not available yet' });
+            return;
+        }
+        const job = backtestJobs.get(String(req.query.jobId ?? ''));
+        if (!job) {
+            res.status(404).json({ error: 'Unknown job. Jobs are kept in memory and reset when the bot restarts.' });
+            return;
+        }
+        res.json(job);
+    });
+
+    // F8-22: GET /api/backtest/jobs (most recent first, without equity curves)
+    router.get('/backtest/jobs', (_req: Request, res: Response) => {
+        if (!backtestJobs) {
+            res.json([]);
+            return;
+        }
+        res.json(backtestJobs.list().map((j) => ({ ...j, summary: j.summary ? { ...j.summary, equityCurve: [] } : null })));
     });
 
     // F8 dashboard: GET /api/live/status (strategy, session, halt, qualification)
