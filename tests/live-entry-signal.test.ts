@@ -143,7 +143,7 @@ function backtest(overrides: Partial<BacktestResult> = {}): BacktestResult {
 }
 
 const CRITERIA = {
-    required: true, minProfitFactor: 1.2, minTrades: 50, maxDrawdownPct: 20, lookbackDays: 180, cacheTtlMs: 24 * HOUR,
+    required: true, minProfitFactor: 1.2, minTrades: 50, maxDrawdownPct: 20, lookbackDays: 180, cacheTtlMs: 24 * HOUR, stakePct: 10,
 };
 
 describe('StrategyQualificationService', () => {
@@ -158,6 +158,7 @@ describe('StrategyQualificationService', () => {
         }));
         const [strategyArg, symbolArg, timeframeArg, start, end] = run.mock.calls[0];
         expect(strategyArg.canShort).toBe(false);
+        expect(strategyArg.stakeAmount).toBe(100); // fixed 10% of the 1000 backtest balance
         expect([symbolArg, timeframeArg]).toEqual(['BTCUSDT', '1h']);
         expect((end.getTime() - start.getTime()) / 86_400_000).toBe(180);
     });
@@ -255,13 +256,14 @@ describe('qualification helpers', () => {
 
     it('reads thresholds from env with safe defaults', () => {
         expect(readQualificationCriteria({})).toEqual({
-            required: true, minProfitFactor: 1.2, minTrades: 50, maxDrawdownPct: 20, lookbackDays: 180, cacheTtlMs: 24 * HOUR,
+            required: true, minProfitFactor: 1.2, minTrades: 50, maxDrawdownPct: 20, lookbackDays: 1460, cacheTtlMs: 24 * HOUR, stakePct: 10,
         });
         expect(readQualificationCriteria({
             LIVE_REQUIRE_QUALIFICATION: 'false', LIVE_QUAL_MIN_PROFIT_FACTOR: '1.5', LIVE_QUAL_MIN_TRADES: '30',
             LIVE_QUAL_MAX_DRAWDOWN_PCT: '15', LIVE_QUAL_LOOKBACK_DAYS: '90', LIVE_QUAL_CACHE_HOURS: '6',
+            LIVE_QUAL_STAKE_PCT: '25',
         })).toEqual({
-            required: false, minProfitFactor: 1.5, minTrades: 30, maxDrawdownPct: 15, lookbackDays: 90, cacheTtlMs: 6 * HOUR,
+            required: false, minProfitFactor: 1.5, minTrades: 30, maxDrawdownPct: 15, lookbackDays: 90, cacheTtlMs: 6 * HOUR, stakePct: 25,
         });
         expect(readQualificationCriteria({ LIVE_QUAL_MIN_TRADES: '-5', LIVE_QUAL_MIN_PROFIT_FACTOR: 'abc' }))
             .toEqual(expect.objectContaining({ minTrades: 50, minProfitFactor: 1.2 }));

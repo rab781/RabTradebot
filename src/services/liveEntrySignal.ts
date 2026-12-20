@@ -3,7 +3,8 @@
  *
  * The decision uses only finished candles: the strategy's entry column on the
  * last closed candle, which is also the candle the backtest acts on. News can
- * veto an entry (BEARISH blocks a BUY) but never starts one.
+ * veto an entry (BEARISH blocks a BUY) but never starts one. The strategy's
+ * exit signal for open trades is read the same way (evaluateExit).
  */
 import { DataFrame, OHLCVCandle } from '../types/dataframe';
 import { IStrategy } from '../types/strategy';
@@ -26,6 +27,16 @@ export interface LiveEntryDecision {
     candleTime?: number;
     enterTag?: string;
     newsSentiment?: NewsSentiment;
+}
+
+export interface LiveExitDecision {
+    exit: boolean;
+    reason: string;
+    /** Open time of the closed candle the decision is based on. */
+    candleTime?: number;
+    exitTag?: string;
+    /** True when nothing was fetched because this candle was already checked. */
+    skipped?: boolean;
 }
 
 const TIMEFRAME_MS: Record<string, number> = {
@@ -63,6 +74,8 @@ export function candlesToDataFrame(candles: OHLCVCandle[]): DataFrame {
 export class LiveEntrySignalService {
     /** Last candle an entry was made on, per strategy+symbol: one entry per candle. */
     private readonly enteredCandles = new Map<string, number>();
+    /** Last closed candle whose exit signal was evaluated, per trade. */
+    private readonly exitCheckedCandles = new Map<string, number>();
 
     constructor(private readonly deps: LiveEntrySignalDeps) {}
 
@@ -123,6 +136,65 @@ export class LiveEntrySignalService {
             enterTag,
             newsSentiment,
         };
+    }
+
+    /**
+     * The strategy's exit signal for an open trade, on the last closed candle
+     * that finished after the entry (the backtest acts on the same candle).
+     * Each candle is evaluated once per trade; later calls on the same candle
+     * return without fetching data.
+     */
+    async evaluateExit(strategy: IStrategy, symbol: string, tradeId: string, entryTime: Date): Promise<LiveExitDecision> {
+        const upper = symbol.toUpperCase();
+        const timeframe = strategy.timeframe;
+        const frameMs = timeframeToMs(timeframe);
+        const now = (this.deps.now ?? Date.now)();
+        const expectedLastClosed = Math.floor(now / frameMs) * frameMs - frameMs;
+        if ((this.exitCheckedCandles.get(tradeId) ?? -Infinity) >= expectedLastClosed) {
+            return { exit: false, reason: 'exit already checked on this candle', skipped: true };
+        }
+
+        const needed = Math.max(strategy.startupCandleCount + 50, 300);
+        const candles = await this.deps.fetchClosedCandles(upper, timeframe, needed);
+        if (candles.length <= strategy.startupCandleCount) {
+            return { exit: false, reason: `not enough closed ${timeframe} candles (${candles.length}/${strategy.startupCandleCount + 1})` };
+        }
+        const last = candles[candles.length - 1];
+        if (last.timestamp + 3 * frameMs < now) {
+            return { exit: false, reason: `candle data is stale (last ${new Date(last.timestamp).toISOString()})`, candleTime: last.timestamp };
+        }
+        if (last.timestamp + frameMs > now) {
+            return { exit: false, reason: 'last candle has not closed yet', candleTime: last.timestamp };
+        }
+        this.exitCheckedCandles.set(tradeId, last.timestamp);
+
+        if (last.timestamp + frameMs <= entryTime.getTime()) {
+            return { exit: false, reason: 'no candle has closed since the entry', candleTime: last.timestamp };
+        }
+
+        const metadata = { pair: upper, timeframe, stake_currency: 'USDT' };
+        const frame = candlesToDataFrame(candles);
+        const withIndicators = strategy.populateIndicators(frame, metadata) ?? frame;
+        const withEntries = strategy.populateEntryTrend(withIndicators, metadata) ?? withIndicators;
+        const withExits = strategy.populateExitTrend(withEntries, metadata) ?? withEntries;
+        const index = candles.length - 1;
+        const exitLong = (withExits.exit_long as number[] | undefined)?.[index];
+        const exitTag = (withExits.exit_tag as string[] | undefined)?.[index] || undefined;
+
+        if (exitLong !== 1) {
+            return { exit: false, reason: `no ${strategy.name} exit on the last closed candle`, candleTime: last.timestamp };
+        }
+        return {
+            exit: true,
+            reason: `${strategy.name} exit signal${exitTag ? ` (${exitTag})` : ''} on ${timeframe} candle ${new Date(last.timestamp).toISOString()}`,
+            candleTime: last.timestamp,
+            exitTag,
+        };
+    }
+
+    /** Drop per-trade exit state once a trade is closed. */
+    forgetTrade(tradeId: string): void {
+        this.exitCheckedCandles.delete(tradeId);
     }
 
     /** Call after an entry was placed, so the same candle never triggers a second one. */

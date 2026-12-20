@@ -16,7 +16,16 @@ export interface QualificationCriteria {
     lookbackDays: number;
     /** How long a result is reused before the backtest runs again. */
     cacheTtlMs: number;
+    /**
+     * Stake per trade as a percent of the backtest balance, fixed (not
+     * compounding). Live sizing puts about 10% of the balance in a trade
+     * (1% risk over a 10% stop), so drawdown is measured at that size.
+     */
+    stakePct: number;
 }
+
+/** Starting balance of every qualification backtest. */
+export const QUALIFICATION_BALANCE = 1000;
 
 function positive(value: string | undefined, fallback: number): number {
     const parsed = Number(value);
@@ -29,8 +38,9 @@ export function readQualificationCriteria(env: NodeJS.ProcessEnv = process.env):
         minProfitFactor: positive(env.LIVE_QUAL_MIN_PROFIT_FACTOR, 1.2),
         minTrades: Math.round(positive(env.LIVE_QUAL_MIN_TRADES, 50)),
         maxDrawdownPct: positive(env.LIVE_QUAL_MAX_DRAWDOWN_PCT, 20),
-        lookbackDays: Math.round(positive(env.LIVE_QUAL_LOOKBACK_DAYS, 180)),
+        lookbackDays: Math.round(positive(env.LIVE_QUAL_LOOKBACK_DAYS, 1460)),
         cacheTtlMs: positive(env.LIVE_QUAL_CACHE_HOURS, 24) * 3_600_000,
+        stakePct: Math.min(100, positive(env.LIVE_QUAL_STAKE_PCT, 10)),
     };
 }
 
@@ -64,10 +74,15 @@ export type QualificationBacktestRunner = (
 ) => Promise<BacktestResult>;
 
 /** A shallow copy that cannot short: Spot live trading is long-only, so is its qualification. */
-export function longOnlyCopy(strategy: IStrategy): IStrategy {
-    const copy = Object.assign(Object.create(Object.getPrototypeOf(strategy)), strategy) as IStrategy;
+export function longOnlyCopy(strategy: IStrategy, overrides: Partial<IStrategy> = {}): IStrategy {
+    const copy = Object.assign(Object.create(Object.getPrototypeOf(strategy)), strategy, overrides) as IStrategy;
     copy.canShort = false;
     return copy;
+}
+
+/** Long-only copy with a fixed stake of `stakePct` of QUALIFICATION_BALANCE per trade. */
+export function qualificationCopy(strategy: IStrategy, stakePct: number): IStrategy {
+    return longOnlyCopy(strategy, { stakeAmount: (QUALIFICATION_BALANCE * stakePct) / 100 });
 }
 
 export function evaluateQualification(
@@ -158,7 +173,7 @@ export class StrategyQualificationService {
         let backtest: BacktestResult | null = null;
         let result: QualificationResult;
         try {
-            backtest = await this.runBacktest(longOnlyCopy(strategy), upper, strategy.timeframe, startDate, endDate);
+            backtest = await this.runBacktest(qualificationCopy(strategy, this.criteria.stakePct), upper, strategy.timeframe, startDate, endDate);
             const { metrics, failures } = evaluateQualification(backtest, this.criteria);
             result = {
                 ...base,
@@ -190,7 +205,7 @@ export class StrategyQualificationService {
 export function formatQualification(result: QualificationResult, criteria: QualificationCriteria): string {
     const m = result.metrics;
     const lines = [
-        `${result.qualified ? (result.bypassed ? '⚠️' : '✅') : '❌'} Kualifikasi ${result.strategyName} ${result.symbol} (${result.timeframe}, backtest long-only ${result.lookbackDays} hari)`,
+        `${result.qualified ? (result.bypassed ? '⚠️' : '✅') : '❌'} Kualifikasi ${result.strategyName} ${result.symbol} (${result.timeframe}, backtest long-only ${result.lookbackDays} hari, stake ${criteria.stakePct}%)`,
     ];
     if (m) {
         lines.push(

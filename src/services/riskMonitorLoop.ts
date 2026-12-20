@@ -23,6 +23,19 @@ export interface RiskMonitorConfig {
     circuitBreakerDrawdownPct: number; // 0.15 = 15%
 }
 
+/** Which exits apply to a trade, from its strategy (see strategies/registry liveExitPolicy). */
+export interface TradeExitPolicy {
+    trailing: boolean;
+    exitSignal: boolean;
+}
+
+export type TradeExitPolicyResolver = (trade: any) => TradeExitPolicy;
+
+/** The strategy's exit signal for an open trade; null when there is no opinion. */
+export type ExitSignalProvider = (trade: any) => Promise<{ exit: boolean; reason: string } | null>;
+
+const DEFAULT_EXIT_POLICY: TradeExitPolicy = { trailing: true, exitSignal: false };
+
 export type RiskAlertNotifier = (message: string, userId?: number) => Promise<void> | void;
 
 /** Minimal strategy interface for signal generation on kline close */
@@ -65,6 +78,9 @@ export class RiskMonitorLoop {
     /** Tracks symbols that have a kline-based signal subscription */
     private klineSignalSymbols = new Set<string>();
 
+    private exitPolicyResolver?: TradeExitPolicyResolver;
+    private exitSignalProvider?: ExitSignalProvider;
+
     constructor(
         engine: RealTradingEngine,
         config?: Partial<RiskMonitorConfig>,
@@ -94,6 +110,23 @@ export class RiskMonitorLoop {
 
     setWsService(wsService: BinanceWebSocketService): void {
         this.wsService = wsService;
+    }
+
+    /** Per-trade exits from the trade's strategy (trailing on/off, signal exit). */
+    setExitPolicyResolver(resolver: TradeExitPolicyResolver): void {
+        this.exitPolicyResolver = resolver;
+    }
+
+    setExitSignalProvider(provider: ExitSignalProvider): void {
+        this.exitSignalProvider = provider;
+    }
+
+    private exitPolicyFor(trade: any): TradeExitPolicy {
+        try {
+            return this.exitPolicyResolver?.(trade) ?? DEFAULT_EXIT_POLICY;
+        } catch {
+            return DEFAULT_EXIT_POLICY;
+        }
     }
 
     // ── F3-10: WebSocket mode for real-time price updates ─────────────────────
@@ -127,7 +160,9 @@ export class RiskMonitorLoop {
                         if (isPendingExecution) {
                             continue;
                         }
-                        await this.updateTrailingStop(trade, tick.lastPrice);
+                        if (this.exitPolicyFor(trade).trailing) {
+                            await this.updateTrailingStop(trade, tick.lastPrice);
+                        }
                         await this.evaluateExitTriggers(trade, tick.lastPrice);
                     }
                 } catch (err) {
@@ -403,8 +438,14 @@ export class RiskMonitorLoop {
 
             // One failing trade must not stop risk checks for the others.
             try {
-                await this.updateTrailingStop(trade, currentPrice);
-                const exitSent = await this.evaluateExitTriggers(trade, currentPrice);
+                const policy = this.exitPolicyFor(trade);
+                if (policy.trailing) await this.updateTrailingStop(trade, currentPrice);
+                let exitSent = await this.evaluateExitTriggers(trade, currentPrice);
+                // The strategy's own exit, on closed candles; checked at the
+                // sweep cadence (the provider fetches at most once per candle).
+                if (!exitSent && sweepDue && policy.exitSignal && this.exitSignalProvider) {
+                    exitSent = await this.evaluateStrategyExit(trade, currentPrice);
+                }
                 if (exitSent) usersWithExits.add(trade.userId);
             } catch (error) {
                 usersWithExits.add(trade.userId);
@@ -500,6 +541,24 @@ export class RiskMonitorLoop {
         }
 
         this.trailState.set(tradeKey, state);
+    }
+
+    /** Returns true when the strategy's exit signal closed this trade. */
+    private async evaluateStrategyExit(trade: any, currentPrice: number): Promise<boolean> {
+        const decision = await this.exitSignalProvider!(trade);
+        if (!decision?.exit) return false;
+        await db.logError({
+            level: 'INFO',
+            source: 'riskMonitorLoop.exitTrigger',
+            message: `Strategy exit signal ${trade.symbol} at ${currentPrice.toFixed(6)}: ${decision.reason}`,
+            userId: trade.userId,
+            symbol: trade.symbol,
+            metadata: { tradeId: trade.id, strategy: trade.strategyName, currentPrice },
+        });
+        await this.engine.executeExit(trade.id, 'strategy_exit_signal');
+        await this.notify(`📉 Sinyal exit strategi ${trade.symbol} @ ${currentPrice.toFixed(4)}\n${decision.reason}`, trade.userId);
+        this.trailState.delete(trade.id);
+        return true;
     }
 
     /** Returns true when an exit was sent for this trade. */

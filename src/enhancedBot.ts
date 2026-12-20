@@ -23,6 +23,7 @@ import {
 } from './services/optimizationReport';
 import { SampleStrategy } from './strategies/SampleStrategy';
 import { OpenClawStrategy } from './strategies/OpenClawStrategy';
+import { getStrategyByName, liveExitPolicy, registerStrategyInstance, resolveLiveStrategy } from './strategies/registry';
 import { IStrategy } from './types/strategy';
 
 // ML & Advanced Analytics
@@ -35,7 +36,7 @@ import { realTradingEngine, RiskParams } from './services/realTradingEngine';
 import { riskMonitorLoop } from './services/riskMonitorLoop';
 import { liveRiskGuard } from './services/liveRiskGuard';
 import { LiveEntrySignalService } from './services/liveEntrySignal';
-import { formatQualification, longOnlyCopy, readQualificationCriteria, StrategyQualificationService } from './services/strategyQualification';
+import { formatQualification, longOnlyCopy, QUALIFICATION_BALANCE, readQualificationCriteria, StrategyQualificationService } from './services/strategyQualification';
 import { connectionManager } from './services/connectionManager';
 import { spotMicrostructureRuntimeRegistry } from './services/marketData/spotMicrostructureRuntimeService';
 import { spotLiveEntryGateService } from './services/spotLiveEntryGateService';
@@ -91,6 +92,10 @@ const tradingViewService = new TradingViewService({
 const dataManager = new DataManager();
 const strategy = new SampleStrategy();
 const openClawStrategy = new OpenClawStrategy();
+registerStrategyInstance(openClawStrategy);
+// The strategy live trading enters with (LIVE_STRATEGY, default TrendBreakoutStrategy).
+// /backtest and the qualification gate run this same strategy.
+const liveStrategy = resolveLiveStrategy();
 const publicCryptoService = new PublicCryptoService();
 
 // Initialize ML services
@@ -145,11 +150,11 @@ const strategyQualification = new StrategyQualificationService(
       timeframe,
       maxOpenTrades: 1,
       stakeAmount: 100,
-      startingBalance: 1000,
+      startingBalance: QUALIFICATION_BALANCE,
       feeOpen: 0.001,
       feeClose: 0.001,
       enableProtections: false,
-      dryRunWallet: 1000,
+      dryRunWallet: QUALIFICATION_BALANCE,
     });
     return engine.runBacktest(history);
   },
@@ -467,6 +472,25 @@ realTradingEngine.setNotifier(async (message, dbUserId) => {
     withLogContext({ service: 'enhancedBot', userId: dbUserId }).error({ err: error }, 'Live notifier error');
   }
 });
+
+// Exits follow each trade's own strategy, as in its backtest: trailing and
+// take profit only if the strategy uses them, plus its exit signal on closed candles.
+riskMonitorLoop.setExitPolicyResolver((trade) => liveExitPolicy(getStrategyByName(trade.strategyName)));
+riskMonitorLoop.setExitSignalProvider(async (trade) => {
+  const strategy = getStrategyByName(trade.strategyName);
+  if (!strategy) return null;
+  return liveEntrySignal.evaluateExit(strategy, trade.symbol, trade.id, new Date(trade.entryTime));
+});
+
+function describeExitPolicy(strategy: IStrategy): string {
+  const policy = liveExitPolicy(strategy);
+  return [
+    `SL ${(Math.abs(strategy.stoploss) * 100).toFixed(0)}%`,
+    policy.takeProfit ? 'TP' : 'tanpa TP',
+    policy.trailing ? 'trailing' : 'tanpa trailing',
+    policy.exitSignal ? 'sinyal exit strategi' : null,
+  ].filter(Boolean).join(', ');
+}
 
 riskMonitorLoop.setNotifier(async (message, dbUserId) => {
   try {
@@ -1068,7 +1092,7 @@ async function handleInlineRun(ctx: any, action: string, symbol: string, chatId:
       const liveSession = getUserSession(telegramId);
       if (liveSession.liveTrading?.active) { await ctx.reply(`❌ Live trading already active for ${liveSession.liveTrading.symbol}.`); break; }
       if (!binanceOrderService.isConfigured()) { await ctx.reply('❌ Binance API keys not configured.'); break; }
-      const strategyToUse = openClawStrategy;
+      const strategyToUse = liveStrategy;
       const intervalMs = parseInt(process.env.LIVE_SIGNAL_INTERVAL_MS || '300000', 10);
 
       await ctx.reply(`🔎 Mengecek kualifikasi ${strategyToUse.name} untuk ${symbol} (backtest long-only)...`);
@@ -1757,13 +1781,14 @@ bot.command('backtest', async (ctx) => {
     return ctx.reply('Please provide a symbol. Example: /backtest BTCUSDT 30');
   }
 
-  if (days < 7 || days > 365) {
-    return ctx.reply('Days must be between 7 and 365');
+  if (days < 7 || days > 1460) {
+    return ctx.reply('Days must be between 7 and 1460');
   }
 
   try {
     // Same strategy code as live entries, long-only like Spot, on its own timeframe.
-    const btStrategy = longOnlyCopy(openClawStrategy);
+    // Fixed 100 USDT stake of 1000, like live sizing (~10% of balance per trade).
+    const btStrategy = longOnlyCopy(liveStrategy, { stakeAmount: 100 });
     const btTimeframe = btStrategy.timeframe;
     ctx.reply(`🔄 Starting backtest for ${symbol} over ${days} days...`);
 
@@ -3805,7 +3830,7 @@ bot.command('livetrade', async (ctx) => {
         ? `⛔ HALT: ${halt.reason}${halt.detail ? ` (${halt.detail})` : ''}\nSejak: ${halt.at}\nSampai: ${halt.until ?? '/livetrade resume'}`
         : '✅ Tidak ada halt. Entry baru diizinkan.';
       const liveSymbol = session.liveTrading?.active ? session.liveTrading.symbol : null;
-      const cachedQualification = liveSymbol ? strategyQualification.getCached(openClawStrategy, liveSymbol) : null;
+      const cachedQualification = liveSymbol ? strategyQualification.getCached(liveStrategy, liveSymbol) : null;
       const qualificationText = cachedQualification
         ? `\n\n${formatQualification(cachedQualification, strategyQualification.getCriteria())}\nDicek: ${cachedQualification.checkedAt}`
         : '';
@@ -3813,7 +3838,8 @@ bot.command('livetrade', async (ctx) => {
         `🛡️ Risk status\n` +
           `Batas rugi harian: ${(limits.maxDailyLossPct * 100).toFixed(1)}%\n` +
           `Circuit breaker (drawdown): ${(limits.maxDrawdownPct * 100).toFixed(1)}%\n` +
-          `Sinyal entry: ${openClawStrategy.name} (${openClawStrategy.timeframe}, candle tutup; berita hanya veto)\n` +
+          `Strategi live: ${liveStrategy.name} (${liveStrategy.timeframe}, candle tutup; berita hanya veto)\n` +
+          `Exit: ${describeExitPolicy(liveStrategy)}\n` +
           `Sesi live: ${liveSymbol ?? 'tidak aktif'}\n\n` +
           haltText +
           qualificationText
@@ -3902,7 +3928,7 @@ bot.command('livetrade', async (ctx) => {
     await binanceOrderService.getSymbolInfo(symbol);
     await binanceOrderService.getCurrentPrice(symbol);
 
-    const strategyToUse = openClawStrategy;
+    const strategyToUse = liveStrategy;
     const signalIntervalMs = parseInt(process.env.LIVE_SIGNAL_INTERVAL_MS || '300000', 10);
 
     await ctx.reply(`🔎 Mengecek kualifikasi ${strategyToUse.name} untuk ${symbol} (backtest long-only)...`);

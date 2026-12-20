@@ -1,3 +1,4 @@
+import { liveExitPolicy } from '../strategies/exitPolicy';
 import { IStrategy } from '../types/strategy';
 import { SignalResult } from './signalGenerator';
 import { db } from './databaseService';
@@ -191,7 +192,11 @@ export class RealTradingEngine {
         const side: 'BUY' = 'BUY';
 
         const stopLoss = this.resolveStopLoss(signal, side, currentPrice, riskParams.stopLossPctFallback);
-        const takeProfit = this.resolveTakeProfit(signal, side, currentPrice, stopLoss, riskParams.rewardRiskRatio || 2);
+        // A strategy without a ROI target (e.g. a trend follower that exits on
+        // its own signal) gets no take profit, as in its backtest.
+        const takeProfit = liveExitPolicy(strategy).takeProfit
+            ? this.resolveTakeProfit(signal, side, currentPrice, stopLoss, riskParams.rewardRiskRatio || 2)
+            : 0;
 
         const kellyFraction = this.computeKellyFraction(
             riskParams.expectedWinRate ?? 0.52,
@@ -310,7 +315,7 @@ export class RealTradingEngine {
         }
 
         await this.notify(
-            `✅ LIVE ENTRY ${upperSymbol}\nSide: BUY\nExecuted Qty: ${trackedQuantity}\nEntry: ${entryPrice.toFixed(4)}\nSL: ${stopLoss.toFixed(4)}\nTP: ${takeProfit.toFixed(4)}\nOrder ID: ${execution.orderId}${execution.requiresReconciliation ? '\n⚠️ Exchange response required reconciliation; canonical status check triggered.' : ''}`,
+            `✅ LIVE ENTRY ${upperSymbol}\nSide: BUY\nExecuted Qty: ${trackedQuantity}\nEntry: ${entryPrice.toFixed(4)}\nSL: ${stopLoss.toFixed(4)}\nTP: ${takeProfit > 0 ? takeProfit.toFixed(4) : '- (exit dari sinyal strategi)'}\nOrder ID: ${execution.orderId}${execution.requiresReconciliation ? '\n⚠️ Exchange response required reconciliation; canonical status check triggered.' : ''}`,
             userId,
         );
 
