@@ -3,6 +3,7 @@
 import type { Page } from '../main';
 import { BacktestJobView, BacktestResultView, describeApiError, getJson, postJson } from '../api';
 import { formatMoney, formatNumber, formatPct, formatTime, normalizeSymbol, toneOf } from '../format';
+import { equityChartMarkup, renderEquityChart } from '../chart';
 import { addEmptyRow, addRow, byId, clear, fillList, mountTemplate, setBadge, setBanner, setText, Tone } from '../ui';
 
 const LIMIT = 100;
@@ -40,6 +41,8 @@ const TEMPLATE = `
       <button id="runButton" type="button">Run</button>
     </div>
     <dl id="jobList"></dl>
+    <div id="jobChart" class="job-chart" hidden>${equityChartMarkup('jobEquity', 'Cumulative profit over the closed trades of this backtest')}
+    </div>
   </section>
 
   <section class="card">
@@ -100,6 +103,13 @@ export function createPage(): Page {
         }
         if (job.finishedAt) rows.push(['Finished', formatTime(job.finishedAt)]);
         fillList(byId('jobList'), rows);
+
+        byId('jobChart').hidden = !r;
+        if (r) {
+            // The API sends the balance after each trade; the chart shows profit from zero, like Portfolio.
+            const curve = r.equityCurve.map((p) => ({ time: p.time, equity: p.equity - r.startingBalance }));
+            renderEquityChart('jobEquity', curve, 'No closed trades in this backtest.');
+        }
     }
 
     async function pollJob(): Promise<void> {

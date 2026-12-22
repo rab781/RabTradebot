@@ -56,12 +56,21 @@ export interface PerformanceSummary {
     closedTrades: number;
     equityCurve: Array<{ time: string; equity: number }>;
     sharpeRatio: number | null; // per-trade, not annualised
+    sortinoRatio: number | null; // per-trade, not annualised; null when no trade lost
+    /** Annualised profit / max drawdown, both in quote currency; null below 30 days of history or without a drawdown. */
+    calmarRatio: number | null;
+    /** Closed profit per UTC month, oldest first; months without a closed trade are left out. */
+    monthlyReturns: Array<{ month: string; profit: number; trades: number }>;
     maxDrawdown: number; // quote currency, peak to trough of the equity curve
     maxDrawdownPct: number | null;
     totalReturn: number; // sum of closed-trade profit
     winRate: number | null; // fraction 0..1
     profitFactor: number | null; // gross profit / gross loss; null when there is no loss
 }
+
+/** Annualising a shorter history would turn a few days of luck into a huge ratio. */
+const MIN_CALMAR_DAYS = 30;
+const DAY_MS = 86_400_000;
 
 const DEFAULT_TRADE_LIMIT = 50;
 const MAX_TRADE_LIMIT = 200;
@@ -112,7 +121,7 @@ export function toTradeView(trade: TradeRow, now: number = Date.now()): TradeVie
 
 /** Builds the performance summary from closed trades. Input order does not matter. */
 export function computePerformance(
-    closed: Array<{ profit: number | null; profitPct: number | null; exitTime: Date | null }>
+    closed: Array<{ profit: number | null; profitPct: number | null; entryTime?: Date; exitTime: Date | null }>
 ): PerformanceSummary {
     const trades = closed
         .filter((t) => t.exitTime && t.profit !== null && Number.isFinite(t.profit))
@@ -126,11 +135,15 @@ export function computePerformance(
     let grossProfit = 0;
     let grossLoss = 0;
     let wins = 0;
+    const months = new Map<string, { profit: number; trades: number }>();
 
     for (const t of trades) {
         const profit = t.profit as number;
         equity += profit;
         equityCurve.push({ time: new Date(t.exitTime!).toISOString(), equity });
+        const monthKey = new Date(t.exitTime!).toISOString().slice(0, 7);
+        const month = months.get(monthKey) ?? { profit: 0, trades: 0 };
+        months.set(monthKey, { profit: month.profit + profit, trades: month.trades + 1 });
         if (equity > peak) peak = equity;
         const drawdown = peak - equity;
         if (drawdown > maxDrawdown) {
@@ -150,17 +163,33 @@ export function computePerformance(
         .filter((p): p is number => p !== null && Number.isFinite(p))
         .map((p) => p / 100);
     let sharpeRatio: number | null = null;
+    let sortinoRatio: number | null = null;
     if (returns.length >= 2) {
         const mean = returns.reduce((s, r) => s + r, 0) / returns.length;
         const variance = returns.reduce((s, r) => s + (r - mean) ** 2, 0) / (returns.length - 1);
         const std = Math.sqrt(variance);
         sharpeRatio = std > 0 ? mean / std : null;
+        // Same definition as BacktestEngine: every trade counts, gains contribute 0.
+        const downside = Math.sqrt(returns.reduce((s, r) => s + Math.min(r, 0) ** 2, 0) / returns.length);
+        sortinoRatio = downside > 0 ? mean / downside : null;
+    }
+
+    let calmarRatio: number | null = null;
+    if (trades.length > 0 && maxDrawdown > 0) {
+        const last = trades[trades.length - 1];
+        const starts = trades.map((t) => new Date(t.entryTime ?? t.exitTime!).getTime());
+        const start = starts.reduce((a, b) => Math.min(a, b));
+        const days = (new Date(last.exitTime!).getTime() - start) / DAY_MS;
+        if (days >= MIN_CALMAR_DAYS) calmarRatio = (equity * (365 / days)) / maxDrawdown;
     }
 
     return {
         closedTrades: trades.length,
         equityCurve,
         sharpeRatio,
+        sortinoRatio,
+        calmarRatio,
+        monthlyReturns: [...months].map(([month, m]) => ({ month, ...m })),
         maxDrawdown,
         maxDrawdownPct,
         totalReturn: equity,
@@ -346,7 +375,7 @@ export function createApiRouter(): Router {
         try {
             const closed = await getPrisma().trade.findMany({
                 where: { status: 'CLOSED' },
-                select: { profit: true, profitPct: true, exitTime: true },
+                select: { profit: true, profitPct: true, entryTime: true, exitTime: true },
             });
             res.json(computePerformance(closed));
         } catch (error) {

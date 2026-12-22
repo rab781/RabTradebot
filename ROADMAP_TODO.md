@@ -892,7 +892,7 @@
 
 > **Reference:** Stitch Screen ID `cbb47c5408fd43ada3df476b8e7ed0a4`
 
-- [ ] **[F8-21]** Buat `src/web/src/pages/backtesting.ts` _(🟡 Sebagian 2026-12-20: halaman Backtest berisi form Run (symbol + hari; timeframe dan parameter mengikuti strategi live) dan tabel hasil dengan filter strategi. Equity curve dan distribusi trade belum)_
+- [ ] **[F8-21]** Buat `src/web/src/pages/backtesting.ts` _(🟡 Sebagian 2026-12-20: halaman Backtest berisi form Run (symbol + hari; timeframe dan parameter mengikuti strategi live) dan tabel hasil dengan filter strategi. 2026-12-21: equity curve untuk backtest yang dijalankan dari halaman ini (`src/web/src/chart.ts`). Distribusi trade dan equity curve untuk hasil tersimpan belum)_
   - **Widget: Backtest Config Form** — input: symbol, timeframe, start/end date, strategy params
   - **Widget: Results Comparison Table** — semua backtest results dari DB, sortable
   - **Widget: Equity Curve Chart** — TradingView lightweight chart dari `equityCurve[]` data
@@ -907,7 +907,7 @@
 
 > **Reference:** Stitch Screen ID `da41b9f28d074bb58d10aa0e5edf49e5`
 
-- [ ] **[F8-23]** Buat `src/web/src/pages/portfolio.ts` _(🟡 Sebagian 2026-12-20: equity curve SVG (tanpa overlay BTC), PF, win rate, drawdown, riwayat trade dengan filter symbol. Sortino, Calmar, heatmap bulanan belum)_
+- [ ] **[F8-23]** Buat `src/web/src/pages/portfolio.ts` _(🟡 Sebagian 2026-12-20: equity curve SVG (tanpa overlay BTC), PF, win rate, drawdown, riwayat trade dengan filter symbol. 2026-12-21: Sortino per trade, Calmar (minimal 30 hari riwayat), heatmap return bulanan dalam USDT. Overlay BTC dan filter tanggal/profit belum)_
   - **Widget: Equity Curve** — chart performa sepanjang waktu, overlay dengan benchmark BTC
   - **Widget: Performance Stats** — Sharpe ratio, Sortino, Max Drawdown, Calmar ratio
   - **Widget: Trade History Table** — semua closed trades, filterable by symbol/date/profit

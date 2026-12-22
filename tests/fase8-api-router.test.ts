@@ -63,7 +63,7 @@ describe('F8-4 performance', () => {
     test('empty history gives zeros and nulls, not NaN', () => {
         const p = computePerformance([]);
         expect(p).toEqual({
-            closedTrades: 0, equityCurve: [], sharpeRatio: null, maxDrawdown: 0, maxDrawdownPct: null,
+            closedTrades: 0, equityCurve: [], sharpeRatio: null, sortinoRatio: null, calmarRatio: null, monthlyReturns: [], maxDrawdown: 0, maxDrawdownPct: null,
             totalReturn: 0, winRate: null, profitFactor: null,
         });
     });
@@ -84,6 +84,38 @@ describe('F8-4 performance', () => {
         expect(p.winRate).toBe(0.5);
         // gross profit 16, gross loss 12
         expect(p.profitFactor).toBeCloseTo(16 / 12, 6);
+    });
+
+    test('sortino uses downside deviation over all trades', () => {
+        const p = computePerformance([
+            { profit: 20, profitPct: 20, exitTime: new Date('2026-12-01T00:00:00Z') },
+            { profit: -10, profitPct: -10, exitTime: new Date('2026-12-02T00:00:00Z') },
+        ]);
+        // mean 0.05, downside sqrt(0.1^2 / 2) = 0.070711
+        expect(p.sortinoRatio).toBeCloseTo(0.707107, 5);
+        // two days of history is too short to annualise
+        expect(p.calmarRatio).toBeNull();
+    });
+
+    test('calmar annualises profit from the first entry and divides by the drawdown', () => {
+        const p = computePerformance([
+            { profit: 30, profitPct: 3, entryTime: new Date('2026-01-01T00:00:00Z'), exitTime: new Date('2026-02-01T00:00:00Z') },
+            { profit: -10, profitPct: -1, entryTime: new Date('2026-03-01T00:00:00Z'), exitTime: new Date('2026-03-15T00:00:00Z') },
+        ]);
+        // 20 over 73 days is 100 a year, drawdown 10
+        expect(p.calmarRatio).toBeCloseTo(10, 6);
+    });
+
+    test('monthly returns group by UTC exit month, oldest first', () => {
+        const p = computePerformance([
+            { profit: 5, profitPct: 1, exitTime: new Date('2027-01-01T00:00:00Z') },
+            { profit: 4, profitPct: 1, exitTime: new Date('2026-12-31T23:59:59Z') },
+            { profit: -1, profitPct: -1, exitTime: new Date('2026-12-02T00:00:00Z') },
+        ]);
+        expect(p.monthlyReturns).toEqual([
+            { month: '2026-12', profit: 3, trades: 2 },
+            { month: '2027-01', profit: 5, trades: 1 },
+        ]);
     });
 
     test('profit factor is null when there is no losing trade', () => {

@@ -1,4 +1,4 @@
-import { display, equityPath, formatDuration, formatMoney, formatPct, normalizeSymbol, toCsv, toneOf } from '../src/web/src/format';
+import { display, equityPath, formatDuration, formatMoney, formatPct, monthlyGrid, normalizeSymbol, toCsv, toneOf } from '../src/web/src/format';
 
 describe('web dashboard formatting', () => {
     it('shows missing values as an em dash', () => {
@@ -47,5 +47,18 @@ describe('web dashboard formatting', () => {
         expect(path.points).toBe('0.0,25.0 50.0,0.0 100.0,50.0');
         expect(path.zeroY).toBe(25);
         expect(equityPath([], 100, 50).points).toBe('');
+    });
+
+    it('lays monthly returns out by year, newest first, with gaps as null', () => {
+        const grid = monthlyGrid([
+            { month: '2025-12', profit: -8 },
+            { month: '2026-01', profit: 5 },
+            { month: '2026-03', profit: 1 },
+        ]);
+        expect(grid.maxAbs).toBe(8);
+        expect(grid.years.map((y) => [y.year, y.total])).toEqual([['2026', 6], ['2025', -8]]);
+        expect(grid.years[0].months.slice(0, 3)).toEqual([5, null, 1]);
+        expect(grid.years[1].months[11]).toBe(-8);
+        expect(monthlyGrid([])).toEqual({ years: [], maxAbs: 0 });
     });
 });

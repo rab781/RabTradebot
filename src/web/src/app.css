@@ -97,6 +97,19 @@ input:focus-visible {
   font-size: 0.72rem;
 }
 
+.card-note {
+  margin: 12px 0 0;
+}
+
+/* Result chart under a finished backtest. */
+.job-chart {
+  margin-top: 12px;
+}
+
+/* Monthly returns: the tint grows with the size of the month; the sign carries the direction. */
+.heat-good { background: color-mix(in srgb, var(--good) var(--heat), transparent); }
+.heat-bad { background: color-mix(in srgb, var(--bad) var(--heat), transparent); }
+
 @media (max-width: 720px) {
   .page-nav-secondary {
     margin-left: 0;

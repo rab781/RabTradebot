@@ -75,6 +75,29 @@ export function toCsv(header: string[], rows: unknown[][]): string {
     return [header, ...rows].map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
 }
 
+export interface MonthlyGrid {
+    years: Array<{ year: string; months: Array<number | null>; total: number }>;
+    /** Largest absolute month, for scaling the cell colours. */
+    maxAbs: number;
+}
+
+/** Arranges YYYY-MM totals as one row of 12 months per year, newest year first. Null means no closed trade. */
+export function monthlyGrid(returns: Array<{ month: string; profit: number }>): MonthlyGrid {
+    const byYear = new Map<string, Array<number | null>>();
+    let maxAbs = 0;
+    for (const { month, profit } of returns) {
+        const [year, mm] = month.split('-');
+        const row = byYear.get(year) ?? new Array<number | null>(12).fill(null);
+        row[Number(mm) - 1] = profit;
+        byYear.set(year, row);
+        maxAbs = Math.max(maxAbs, Math.abs(profit));
+    }
+    const years = [...byYear]
+        .sort(([a], [b]) => b.localeCompare(a))
+        .map(([year, months]) => ({ year, months, total: months.reduce<number>((s, v) => s + (v ?? 0), 0) }));
+    return { years, maxAbs };
+}
+
 export interface EquityPoint {
     time: string;
     equity: number;

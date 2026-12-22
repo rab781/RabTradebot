@@ -3,36 +3,51 @@
 import type { Page } from '../main';
 import { describeApiError, getJson, PerformanceView, TradeView } from '../api';
 import {
-    equityPath,
     formatDuration,
     formatFractionPct,
     formatMoney,
     formatNumber,
     formatPct,
     formatTime,
+    monthlyGrid,
     normalizeSymbol,
     toCsv,
     toneOf,
 } from '../format';
-import { addEmptyRow, addRow, byId, clear, mountTemplate, setBanner, setText } from '../ui';
+import { equityChartMarkup, renderEquityChart } from '../chart';
+import { addEmptyRow, addRow, byId, clear, fillList, mountTemplate, setBanner, setText } from '../ui';
 
 const PAGE_SIZE = 50;
-const CHART_W = 800;
-const CHART_H = 220;
-const SVG_NS = 'http://www.w3.org/2000/svg';
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const TEMPLATE = `
   <section class="metrics">
     <article class="card metric"><span class="label">TOTAL RETURN (USDT)</span><strong id="mReturn">—</strong><small class="muted" id="mClosed">—</small></article>
     <article class="card metric"><span class="label">WIN RATE</span><strong id="mWin">—</strong><small class="muted">Closed trades with profit</small></article>
     <article class="card metric"><span class="label">PROFIT FACTOR</span><strong id="mPf">—</strong><small class="muted">Gross profit / gross loss</small></article>
-    <article class="card metric"><span class="label">MAX DRAWDOWN</span><strong id="mDd">—</strong><small class="muted" id="mSharpe">—</small></article>
+    <article class="card metric"><span class="label">MAX DRAWDOWN</span><strong id="mDd">—</strong><small class="muted" id="mDdPct">—</small></article>
   </section>
 
   <section class="card">
     <div class="title-row"><h2>Equity curve</h2><span class="badge neutral">CLOSED TRADES</span></div>
-    <svg id="equityChart" class="equity-chart" viewBox="0 0 ${CHART_W} ${CHART_H}" preserveAspectRatio="none" role="img" aria-label="Cumulative profit over closed trades"></svg>
-    <div class="chart-scale muted"><span id="chartMin">—</span><span id="chartMax">—</span></div>
+    ${equityChartMarkup('equityChart', 'Cumulative profit over closed trades')}
+  </section>
+
+  <section class="card">
+    <h2>Risk-adjusted return</h2>
+    <dl id="riskList"></dl>
+    <p class="muted card-note">Sortino needs a losing trade. Calmar needs a drawdown and at least 30 days of history.</p>
+  </section>
+
+  <section class="card">
+    <div class="title-row"><h2>Monthly returns</h2><span class="badge neutral">USDT</span></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Year</th>${MONTHS.map((m) => `<th>${m}</th>`).join('')}<th>Total</th></tr></thead>
+        <tbody id="monthsBody"></tbody>
+      </table>
+    </div>
+    <p class="muted card-note">Profit of closed trades by the month they closed, in UTC.</p>
   </section>
 
   <section class="card">
@@ -72,38 +87,37 @@ export function createPage(): Page {
         setText(byId('mClosed'), `${p.closedTrades} closed trades`);
         setText(byId('mWin'), formatFractionPct(p.winRate));
         setText(byId('mPf'), p.profitFactor === null ? (p.closedTrades > 0 ? 'No losses' : '—') : formatNumber(p.profitFactor, 2));
-        setText(byId('mDd'), `${formatMoney(p.maxDrawdown)}${p.maxDrawdownPct !== null ? ` (${formatPct(p.maxDrawdownPct)})` : ''}`);
-        setText(byId('mSharpe'), `Sharpe per trade: ${p.sharpeRatio === null ? '—' : formatNumber(p.sharpeRatio, 2)}`);
+        setText(byId('mDd'), formatMoney(p.maxDrawdown));
+        // The percentage is of accumulated profit, not of the account: the API does not know the starting capital.
+        setText(byId('mDdPct'), p.maxDrawdownPct === null ? 'USDT, closed trades' : `USDT, ${formatPct(p.maxDrawdownPct)} of peak profit`);
 
-        const svg = byId('equityChart') as unknown as SVGSVGElement;
-        svg.replaceChildren();
-        const path = equityPath(p.equityCurve, CHART_W, CHART_H);
-        if (!path.points) {
-            const text = document.createElementNS(SVG_NS, 'text');
-            text.setAttribute('x', String(CHART_W / 2));
-            text.setAttribute('y', String(CHART_H / 2));
-            text.setAttribute('text-anchor', 'middle');
-            text.setAttribute('fill', 'currentColor');
-            text.setAttribute('class', 'muted');
-            text.textContent = 'No closed trades yet.';
-            svg.appendChild(text);
-        } else {
-            if (path.zeroY !== null) {
-                const zero = document.createElementNS(SVG_NS, 'line');
-                zero.setAttribute('class', 'zero');
-                zero.setAttribute('x1', '0');
-                zero.setAttribute('x2', String(CHART_W));
-                zero.setAttribute('y1', String(path.zeroY));
-                zero.setAttribute('y2', String(path.zeroY));
-                svg.appendChild(zero);
-            }
-            const line = document.createElementNS(SVG_NS, 'polyline');
-            line.setAttribute('class', 'line');
-            line.setAttribute('points', path.points);
-            svg.appendChild(line);
+        fillList(byId('riskList'), [
+            ['Sharpe, per trade', p.sharpeRatio === null ? '—' : formatNumber(p.sharpeRatio, 2)],
+            ['Sortino, per trade', p.sortinoRatio === null ? '—' : formatNumber(p.sortinoRatio, 2)],
+            ['Calmar, annualized', p.calmarRatio === null ? '—' : formatNumber(p.calmarRatio, 2)],
+        ]);
+        renderEquityChart('equityChart', p.equityCurve, 'No closed trades yet.');
+        renderMonths(p);
+    }
+
+    function renderMonths(p: PerformanceView): void {
+        const body = byId('monthsBody');
+        clear(body);
+        const grid = monthlyGrid(p.monthlyReturns);
+        if (!grid.years.length) {
+            addEmptyRow(body, 14, 'No closed trades yet.');
+            return;
         }
-        setText(byId('chartMin'), path.points ? `Low ${formatMoney(path.min, true)} USDT` : '—');
-        setText(byId('chartMax'), path.points ? `High ${formatMoney(path.max, true)} USDT` : '—');
+        for (const y of grid.years) {
+            addRow(body, [y.year, ...y.months.map((v) => (v === null ? '—' : formatMoney(v, true))), formatMoney(y.total, true)]);
+            const cells = body.lastElementChild!.children;
+            y.months.forEach((v, i) => {
+                if (!v) return;
+                const cell = cells[i + 1] as HTMLElement;
+                cell.className = v > 0 ? 'heat-good' : 'heat-bad';
+                cell.style.setProperty('--heat', `${Math.round(10 + 35 * (Math.abs(v) / grid.maxAbs))}%`);
+            });
+        }
     }
 
     function renderTrades(): void {

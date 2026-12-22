@@ -124,10 +124,19 @@ export interface TradeView {
     duration: number;
 }
 
+export interface MonthlyReturn {
+    month: string; // YYYY-MM, UTC
+    profit: number;
+    trades: number;
+}
+
 export interface PerformanceView {
     closedTrades: number;
     equityCurve: Array<{ time: string; equity: number }>;
     sharpeRatio: number | null;
+    sortinoRatio: number | null;
+    calmarRatio: number | null;
+    monthlyReturns: MonthlyReturn[];
     maxDrawdown: number;
     maxDrawdownPct: number | null;
     totalReturn: number;
