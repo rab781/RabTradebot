@@ -48,6 +48,9 @@ function createPrismaWithLibsql(url: string, logLevels: ('error' | 'warn')[]): P
     });
 }
 
+/** ErrorLog.source of AI timing rows. /logs hides them unless asked for with "/logs ai". */
+export const AI_TIMING_SOURCE = 'ai-timing';
+
 export function getPrisma(): PrismaClient {
     if (!prisma) {
         const rawDbUrl = process.env.DATABASE_URL || DEFAULT_SQLITE_URL;
@@ -1024,12 +1027,13 @@ export class DatabaseService {
     }
 
     /**
-     * Get recent errors
+     * Get recent errors. AI timing rows are left out unless `source` asks for them.
      */
-    async getRecentErrors(limit: number = 50) {
+    async getRecentErrors(limit: number = 50, source?: string) {
         // eslint-disable-next-line @typescript-eslint/ban-ts-comment
         // @ts-ignore Prisma client type generation issue
         return await this.prisma.errorLog.findMany({
+            where: { source: source ?? { not: AI_TIMING_SOURCE } },
             orderBy: { createdAt: 'desc' },
             take: limit
         });

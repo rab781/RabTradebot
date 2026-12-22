@@ -1,5 +1,6 @@
 import { logger } from '../utils/logger';
 import axios from 'axios';
+import { recordAiTiming } from '../utils/aiTelemetry';
 
 export interface ChutesNewsItem {
     title: string;
@@ -53,6 +54,37 @@ export class ChutesService {
 
     isConfigured(): boolean {
         return !!this.apiKey;
+    }
+
+    /** The one place that calls the AI API, so every request is timed (F9-10). */
+    private async requestCompletion(symbol: string, operation: string, timeoutMs: number, body: object) {
+        const startedAt = Date.now();
+        try {
+            const response = await axios.post(`${this.baseUrl}/chat/completions`, body, {
+                headers: {
+                    'Authorization': `Bearer ${this.apiKey}`,
+                    'Content-Type': 'application/json'
+                },
+                timeout: timeoutMs
+            });
+            const tokens = response.data?.usage?.total_tokens;
+            void recordAiTiming({
+                symbol,
+                operation,
+                durationMs: Date.now() - startedAt,
+                tokensUsed: Number.isFinite(tokens) ? tokens : null
+            });
+            return response;
+        } catch (error: any) {
+            void recordAiTiming({
+                symbol,
+                operation,
+                durationMs: Date.now() - startedAt,
+                tokensUsed: null,
+                error: error?.message ?? String(error)
+            });
+            throw error;
+        }
     }
 
     private getCacheKey(symbol: string, query: string): string {
@@ -142,32 +174,22 @@ Return JSON array with EXACTLY ${limit} news items:
 Focus on: price movements, partnerships, regulations, whale activity, exchange news.`;
 
         try {
-            const response = await axios.post(
-                `${this.baseUrl}/chat/completions`,
-                {
-                    model: "Qwen/Qwen3-32B",
-                    messages: [
-                        {
-                            role: "system",
-                            content: "You are a news researcher tasked with analyzing recent news and trends over the past week. Please write a comprehensive report of the current state of the world that is relevant for trading and macroeconomics. Always provide accurate, structured data in JSON format."
-                        },
-                        {
-                            role: "user",
-                            content: prompt
-                        }
-                    ],
-                    max_tokens: 10000,
-                    temperature: 0.3,
-                    stream: false  // Disable streaming to get complete response
-                },
-                {
-                    headers: {
-                        'Authorization': `Bearer ${this.apiKey}`,
-                        'Content-Type': 'application/json'
+            const response = await this.requestCompletion(symbol, 'news_search', 300000, {
+                model: "Qwen/Qwen3-32B",
+                messages: [
+                    {
+                        role: "system",
+                        content: "You are a news researcher tasked with analyzing recent news and trends over the past week. Please write a comprehensive report of the current state of the world that is relevant for trading and macroeconomics. Always provide accurate, structured data in JSON format."
                     },
-                    timeout: 300000  // 5 minutes for quality results
-                }
-            );
+                    {
+                        role: "user",
+                        content: prompt
+                    }
+                ],
+                max_tokens: 10000,
+                temperature: 0.3,
+                stream: false  // Disable streaming to get complete response
+            });
 
             // Check if response has valid structure
             if (!response.data?.choices?.[0]?.message?.content) {
@@ -318,32 +340,22 @@ Return detailed JSON:
 Be thorough, data-driven, and provide actionable insights.`;
 
         try {
-            const response = await axios.post(
-                `${this.baseUrl}/chat/completions`,
-                {
-                    model: "Qwen/Qwen3-32B",
-                    messages: [
-                        {
-                            role: "system",
-                            content: "You are a professional cryptocurrency analyst with 10+ years of trading experience. You provide accurate, conservative predictions based on data analysis, not speculation. Always return valid JSON."
-                        },
-                        {
-                            role: "user",
-                            content: analysisPrompt
-                        }
-                    ],
-                    max_tokens: 3000,  // More tokens for detailed quality analysis
-                    temperature: 0.2,
-                    stream: false
-                },
-                {
-                    headers: {
-                        'Authorization': `Bearer ${this.apiKey}`,
-                        'Content-Type': 'application/json'
+            const response = await this.requestCompletion(symbol, 'news_impact', 300000, {
+                model: "Qwen/Qwen3-32B",
+                messages: [
+                    {
+                        role: "system",
+                        content: "You are a professional cryptocurrency analyst with 10+ years of trading experience. You provide accurate, conservative predictions based on data analysis, not speculation. Always return valid JSON."
                     },
-                    timeout: 300000  // 5 minutes for detailed analysis
-                }
-            );
+                    {
+                        role: "user",
+                        content: analysisPrompt
+                    }
+                ],
+                max_tokens: 3000,  // More tokens for detailed quality analysis
+                temperature: 0.2,
+                stream: false
+            });
 
             const content = this.cleanModelResponse(response.data.choices[0].message.content);
             const parsed = JSON.parse(content);
@@ -649,29 +661,19 @@ Return JSON:
 }`;
 
         try {
-            const response = await axios.post(
-                `${this.baseUrl}/chat/completions`,
-                {
-                    model: 'Qwen/Qwen3-32B',
-                    messages: [
-                        {
-                            role: 'system',
-                            content: 'You are a professional cryptocurrency analyst. Analyze only the provided real scraped news data. Do NOT invent or hallucinate news. Base all predictions strictly on the given articles and Reddit posts. Return valid JSON.'
-                        },
-                        { role: 'user', content: prompt }
-                    ],
-                    max_tokens: 2000,
-                    temperature: 0.1,
-                    stream: false
-                },
-                {
-                    headers: {
-                        'Authorization': `Bearer ${this.apiKey}`,
-                        'Content-Type': 'application/json'
+            const response = await this.requestCompletion(symbol, 'real_news', 120000, {
+                model: 'Qwen/Qwen3-32B',
+                messages: [
+                    {
+                        role: 'system',
+                        content: 'You are a professional cryptocurrency analyst. Analyze only the provided real scraped news data. Do NOT invent or hallucinate news. Base all predictions strictly on the given articles and Reddit posts. Return valid JSON.'
                     },
-                    timeout: 120000
-                }
-            );
+                    { role: 'user', content: prompt }
+                ],
+                max_tokens: 2000,
+                temperature: 0.1,
+                stream: false
+            });
 
             const content = this.cleanModelResponse(response.data.choices[0].message.content);
             const parsed = JSON.parse(content);

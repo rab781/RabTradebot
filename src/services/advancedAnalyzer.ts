@@ -31,19 +31,20 @@ export class AdvancedAnalyzer {
                     APIKEY: process.env.BINANCE_API_KEY,
                     APISECRET: process.env.BINANCE_API_SECRET,
                 });
-                logger.info('[AdvancedAnalyzer] Private API initialized');
+                logger.info(svcLine('AdvancedAnalyzer', 'INIT', 'private API ready'));
             } else {
-                logger.info('[AdvancedAnalyzer] No API credentials found, using public API only');
+                logger.info(svcLine('AdvancedAnalyzer', 'INIT', 'no API credentials, public API only'));
                 this.usePublicOnly = true;
             }
         } catch (error) {
-            logger.warn({ err: error }, '[AdvancedAnalyzer] Failed to initialize private API, falling back to public API');
+            logger.warn({ err: error }, svcLine('AdvancedAnalyzer', 'INIT_ERROR', 'private API failed, public API only'));
             this.usePublicOnly = true;
         }
     }
 
     async analyzeVolume(symbol: string): Promise<VolumeAnalysis> {
-        logger.info(`[AdvancedAnalyzer] Starting volume analysis for ${symbol}`);
+        const startedAt = Date.now();
+        logger.info(svcLine('AdvancedAnalyzer', 'VOLUME_START', symbol));
 
         try {
             // Prefer public API to avoid 403 errors
@@ -51,7 +52,7 @@ export class AdvancedAnalyzer {
             let trades: any[];
 
             if (this.usePublicOnly) {
-                logger.info(`[AdvancedAnalyzer] Using public API only for ${symbol}`);
+                logger.info(svcLine('AdvancedAnalyzer', 'VOLUME_SOURCE', `${symbol} public only`));
                 [ticker, trades] = await Promise.all([
                     this.publicService.get24hrTicker(symbol),
                     this.publicService.getRecentTrades(symbol, 500),
@@ -59,17 +60,17 @@ export class AdvancedAnalyzer {
             } else {
                 try {
                     // Try public API first (more reliable)
-                    logger.info(`[AdvancedAnalyzer] Trying public API first for ${symbol}`);
+                    logger.info(svcLine('AdvancedAnalyzer', 'VOLUME_SOURCE', `${symbol} public first`));
                     [ticker, trades] = await Promise.all([
                         this.publicService.get24hrTicker(symbol),
                         this.publicService.getRecentTrades(symbol, 500),
                     ]);
                     logger.info(
-                        `[AdvancedAnalyzer] Used public API for volume analysis of ${symbol}`
+                        svcLine('AdvancedAnalyzer', 'VOLUME_SOURCE', `${symbol} public ok`)
                     );
                 } catch (publicApiError) {
                     logger.info(
-                        `[AdvancedAnalyzer] Public API failed for ${symbol}, trying private API...`
+                        svcLine('AdvancedAnalyzer', 'VOLUME_SOURCE', `${symbol} public failed, trying private`)
                     );
                     // Fallback to private API
                     [ticker, trades] = await Promise.all([
@@ -78,13 +79,13 @@ export class AdvancedAnalyzer {
                     ]);
 
                     logger.info(
-                        `[AdvancedAnalyzer] Used private API fallback for volume analysis of ${symbol}`
+                        svcLine('AdvancedAnalyzer', 'VOLUME_SOURCE', `${symbol} private ok`)
                     );
                 }
             }
 
             logger.info(
-                `[AdvancedAnalyzer] Retrieved ticker and ${trades.length} trades for ${symbol}`
+                svcLine('AdvancedAnalyzer', 'VOLUME_DATA', `${symbol} ${trades.length} trades in ${Date.now() - startedAt}ms`)
             );
 
             // Calculate volume metrics
@@ -113,7 +114,7 @@ export class AdvancedAnalyzer {
                 recommendation,
             };
         } catch (error: any) {
-            logger.error({ err: error }, `[AdvancedAnalyzer] Error in volume analysis for ${symbol}`);
+            logger.error({ err: error }, svcLine('AdvancedAnalyzer', 'VOLUME_ERROR', symbol));
             // Keep /analyze usable even when exchange APIs are temporarily unavailable.
             return {
                 symbol,
@@ -132,11 +133,11 @@ export class AdvancedAnalyzer {
             let candles: any[];
 
             try {
-                logger.info(`[AdvancedAnalyzer] Using public API for ${symbol} candles`);
+                logger.info(svcLine('AdvancedAnalyzer', 'SR_SOURCE', `${symbol} public first`));
                 candles = await this.publicService.getCandlestickData(symbol, '4h', 100);
             } catch (publicError) {
                 logger.warn(
-                    `[AdvancedAnalyzer] Public API failed, trying private API fallback...`
+                    svcLine('AdvancedAnalyzer', 'SR_SOURCE', `${symbol} public failed, trying private`)
                 );
                 // Fallback to private API with retry
                 candles = await this.retryApiCall(async () => {
@@ -189,7 +190,7 @@ export class AdvancedAnalyzer {
                 nearestResistance,
             };
         } catch (error: any) {
-            logger.error({ err: error }, `[AdvancedAnalyzer] Error finding support/resistance for ${symbol}`);
+            logger.error({ err: error }, svcLine('AdvancedAnalyzer', 'SR_ERROR', symbol));
             // Return zero values instead of crashing
             return {
                 symbol,
@@ -252,7 +253,7 @@ export class AdvancedAnalyzer {
         }
     }
     async analyzeMultipleTimeframes(symbol: string): Promise<string> {
-        logger.info(`[AdvancedAnalyzer] Analyzing multiple timeframes for ${symbol}`);
+        logger.info(svcLine('AdvancedAnalyzer', 'MTF_START', symbol));
 
         try {
             const timeframes: TimeFrame[] = ['15m', '1h', '4h', '1d'];
@@ -279,7 +280,7 @@ export class AdvancedAnalyzer {
 
             return analysis;
         } catch (error: any) {
-            logger.error({ err: error }, `[AdvancedAnalyzer] Error in multiple timeframe analysis for ${symbol}`);
+            logger.error({ err: error }, svcLine('AdvancedAnalyzer', 'MTF_ERROR', symbol));
             throw new Error(
                 `Failed to analyze timeframes for ${symbol}: ${error.message || 'Unknown error'}`
             );
@@ -327,25 +328,25 @@ export class AdvancedAnalyzer {
 
         for (let attempt = 1; attempt <= maxRetries; attempt++) {
             try {
-                logger.info(`[AdvancedAnalyzer] API call attempt ${attempt}/${maxRetries}`);
+                logger.info(svcLine('AdvancedAnalyzer', 'PRIVATE_ATTEMPT', `${attempt}/${maxRetries}`));
                 const result = await apiCall();
                 if (attempt > 1) {
-                    logger.info(`[AdvancedAnalyzer] API call succeeded on attempt ${attempt}`);
+                    logger.info(svcLine('AdvancedAnalyzer', 'PRIVATE_OK', `attempt ${attempt}`));
                 }
                 return result;
             } catch (error: any) {
                 lastError = error;
-                logger.error({ err: error }, `[AdvancedAnalyzer] API call failed (attempt ${attempt}/${maxRetries})`);
+                logger.error({ err: error }, svcLine('AdvancedAnalyzer', 'PRIVATE_FAIL', `attempt ${attempt}/${maxRetries}`));
 
                 if (attempt < maxRetries) {
                     const delay = Math.pow(2, attempt) * 1000; // Exponential backoff
-                    logger.info(`[AdvancedAnalyzer] Retrying in ${delay}ms...`);
+                    logger.info(svcLine('AdvancedAnalyzer', 'PRIVATE_RETRY', `in ${delay}ms`));
                     await new Promise((resolve) => setTimeout(resolve, delay));
                 }
             }
         }
 
-        logger.error(`[AdvancedAnalyzer] All API call attempts failed`);
+        logger.error(svcLine('AdvancedAnalyzer', 'PRIVATE_FAILED', `${maxRetries} attempts`));
         throw lastError;
     }
 }

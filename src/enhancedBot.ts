@@ -49,6 +49,8 @@ import { OHLCVCandle } from './types/dataframe';
 
 import { ImageChartService } from './services/imageChartService';
 import { ChutesService } from './services/chutesService';
+import { AI_TIMING_SOURCE } from './services/databaseService';
+import { svcLine } from './utils/serviceLog';
 
 // Database Service
 import { db } from './services/databaseService';
@@ -1306,6 +1308,7 @@ This bot now includes powerful freqtrade-inspired features:
 /apistatus - Check Binance API connectivity & auth
 /healthcheck - Check full system health
 /logs [N] - Show recent system logs (admin only)
+/logs ai [N] - Show AI request timings (admin only)
 /orders [symbol] - View open Binance orders
 /cancelorder <orderId> [symbol] - Cancel live order
 /liveportfolio - View non-zero balances + open orders
@@ -1403,6 +1406,7 @@ Tip: setelah set coin, cukup tap tombol command tanpa ngetik ulang symbol.
    • Rate limit info
 /healthcheck - Full system health (DB, REST, WS, ML, process)
 /logs [N] - Show recent ErrorLog rows (admin only)
+/logs ai [N] - Show AI request timings (admin only)
 /pstatus - Check Chutes AI configuration
 /mlstatus - Check ML model status
 
@@ -1470,7 +1474,7 @@ bot.command('analyze', async (ctx) => {
   const userId = ctx.message.from.id;
 
   logger.info(
-    `[${new Date().toISOString()}] User: ${username} (${userId}) requested comprehensive analysis for: ${symbol || 'undefined'}`
+    svcLine('Bot', 'ANALYZE_REQUEST', `${symbol || 'no symbol'} user=${username} (${userId})`)
   );
 
   if (!symbol) {
@@ -3617,9 +3621,12 @@ bot.command('logs', async (ctx) => {
       return ctx.reply('❌ Unauthorized. Command ini khusus admin.');
     }
 
-    const arg = Number(ctx.message.text.split(' ')[1] || 20);
+    // "/logs 50" shows errors, "/logs ai 50" shows AI request timings (F9-10).
+    const args = ctx.message.text.trim().split(/\s+/).slice(1);
+    const showAi = args[0]?.toLowerCase() === 'ai';
+    const arg = Number((showAi ? args[1] : args[0]) || 20);
     const limit = Number.isFinite(arg) ? Math.min(Math.max(Math.trunc(arg), 1), 100) : 20;
-    const rows = await db.getRecentErrors(limit);
+    const rows = await db.getRecentErrors(limit, showAi ? AI_TIMING_SOURCE : undefined);
 
     if (!rows || rows.length === 0) {
       return ctx.reply('📭 No logs found.');

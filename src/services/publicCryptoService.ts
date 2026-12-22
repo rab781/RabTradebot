@@ -66,9 +66,9 @@ export class PublicCryptoService {
             try {
                 const ca = fs.readFileSync(caCertPath, 'utf-8');
                 this.secureAgent = new https.Agent({ ca, rejectUnauthorized: true });
-                logger.info(`[PublicCryptoService] Loaded custom CA certificate from ${caCertPath}`);
+                logger.info(svcLine('PublicCrypto', 'INIT', `custom CA certificate ${caCertPath}`));
             } catch (error) {
-                logger.error(`[PublicCryptoService] Failed to load BINANCE_CA_CERT_PATH (${caCertPath}): ${(error as Error).message}`);
+                logger.error(svcLine('PublicCrypto', 'INIT_ERROR', `BINANCE_CA_CERT_PATH ${caCertPath}: ${(error as Error).message}`));
             }
         }
     }
@@ -102,7 +102,7 @@ export class PublicCryptoService {
             }
 
             logger.warn(
-                '[PublicCryptoService] TLS certificate validation failed, retrying with insecure TLS fallback.'
+                svcLine('PublicCrypto', 'TLS_FALLBACK', 'certificate validation failed, retrying without verification')
             );
 
             return axios.get(url, {
@@ -156,7 +156,7 @@ export class PublicCryptoService {
             logger.info(svcLine('PublicCrypto', 'FETCH', `${symbol} klines ${interval} limit=${limit} -> ${response.data.length} candles in ${Date.now() - fetchStartedAt}ms`));
             // F9-1: surface short responses instead of silently analysing less data.
             if (response.data.length < limit * 0.8) {
-                logger.warn(`[PublicCryptoService] Short candle response for ${symbol} ${interval}: got ${response.data.length} of requested ${limit}`);
+                logger.warn(svcLine('PublicCrypto', 'SHORT_RESPONSE', `${symbol} klines ${interval} got ${response.data.length} of requested ${limit}`));
             }
             // The newest kline is usually still forming; keep only finished candles.
             const closed = dropUnclosedCandles(response.data);
@@ -164,7 +164,7 @@ export class PublicCryptoService {
             logger.info(svcLine('PublicCrypto', 'CACHE_SET', cacheKey));
             return closed;
         } catch (error: any) {
-            logger.error({ err: error.message }, `[PublicCryptoService] Error fetching candlestick data for ${symbol}:`);
+            logger.error({ err: error.message }, svcLine('PublicCrypto', 'FETCH_ERROR', `${symbol} klines ${interval}`));
             
             if (error.response?.status === 400) {
                 throw new Error(`Invalid symbol: ${symbol}. Please check if the symbol exists on Binance.`);
@@ -191,24 +191,24 @@ export class PublicCryptoService {
         const cacheKey = `${symbol}|ticker`;
         const cached = this.tickerCache.get(cacheKey);
         if (cached) {
-            logger.info(`[Cache HIT] ${cacheKey}`);
+            logger.info(svcLine('PublicCrypto', 'CACHE_HIT', cacheKey));
             return cached;
         }
 
         try {
-            logger.info(`[PublicCryptoService] Fetching 24hr ticker for ${symbol}`);
+            const fetchStartedAt = Date.now();
 
             const response = await this.getWithTlsFallback(`${this.BASE_URL}/ticker/24hr`, {
                 params: { symbol },
                 timeout: 10000
             });
 
-            logger.info(`[PublicCryptoService] Successfully fetched ticker for ${symbol}`);
+            logger.info(svcLine('PublicCrypto', 'FETCH', `${symbol} 24hr ticker in ${Date.now() - fetchStartedAt}ms`));
             // F9-12: tickers change quickly, so they live for one minute.
             this.tickerCache.set(cacheKey, response.data, TICKER_TTL_MS);
             return response.data;
         } catch (error: any) {
-            logger.error({ err: error.message }, `[PublicCryptoService] Error fetching ticker for ${symbol}:`);
+            logger.error({ err: error.message }, svcLine('PublicCrypto', 'FETCH_ERROR', `${symbol} 24hr ticker`));
             
             if (error.response?.status === 400) {
                 throw new Error(`Invalid symbol: ${symbol}. Please check if the symbol exists on Binance.`);
@@ -227,7 +227,7 @@ export class PublicCryptoService {
         }
 
         try {
-            logger.info(`[PublicCryptoService] Fetching recent trades for ${symbol} (limit: ${limit})`);
+            const fetchStartedAt = Date.now();
 
             const response = await this.getWithTlsFallback(`${this.BASE_URL}/trades`, {
                 params: {
@@ -237,11 +237,11 @@ export class PublicCryptoService {
                 timeout: 10000
             });
 
-            logger.info(`[PublicCryptoService] Successfully fetched ${response.data.length} trades for ${symbol}`);
+            logger.info(svcLine('PublicCrypto', 'FETCH', `${symbol} trades limit=${limit} -> ${response.data.length} trades in ${Date.now() - fetchStartedAt}ms`));
             this.tradesCache.set(cacheKey, response.data, TRADES_TTL_MS);
             return response.data;
         } catch (error: any) {
-            logger.error({ err: error.message }, `[PublicCryptoService] Error fetching trades for ${symbol}:`);
+            logger.error({ err: error.message }, svcLine('PublicCrypto', 'FETCH_ERROR', `${symbol} trades`));
             
             if (error.response?.status === 400) {
                 throw new Error(`Invalid symbol: ${symbol}. Please check if the symbol exists on Binance.`);

@@ -142,7 +142,7 @@ export class TradingViewService {
             }
 
             logger.warn(
-                '[TradingViewService] TLS certificate validation failed, retrying with insecure TLS fallback.'
+                svcLine('TradingView', 'TLS_FALLBACK', 'certificate validation failed, retrying without verification')
             );
 
             return axios.get(url, {
@@ -278,7 +278,7 @@ export class TradingViewService {
             const price = Number(response?.data?.USD);
             return Number.isFinite(price) && price > 0 ? price : null;
         } catch (error) {
-            logger.warn({ err: error }, `[TradingViewService] Spot price fallback failed for ${symbol}:`);
+            logger.warn({ err: error }, svcLine('TradingView', 'SPOT_ERROR', symbol));
             return null;
         }
     }

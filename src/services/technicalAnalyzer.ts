@@ -5,6 +5,7 @@ import 'dotenv/config';
 import { TimeFrame } from '../types/trading';
 import { PublicCryptoService } from './publicCryptoService';
 import { logger } from '../utils/logger';
+import { svcLine } from '../utils/serviceLog';
 
 interface Candle {
     open: number;
@@ -37,13 +38,13 @@ export class TechnicalAnalyzer {
                     APIKEY: process.env.BINANCE_API_KEY,
                     APISECRET: process.env.BINANCE_API_SECRET
                 });
-                logger.info('[TechnicalAnalyzer] Private API initialized');
+                logger.info(svcLine('TechnicalAnalyzer', 'INIT', 'private API ready'));
             } else {
-                logger.info('[TechnicalAnalyzer] No API credentials found, using public API only');
+                logger.info(svcLine('TechnicalAnalyzer', 'INIT', 'no API credentials, public API only'));
                 this.usePublicOnly = true;
             }
         } catch (error) {
-            logger.warn({ err: error }, '[TechnicalAnalyzer] Failed to initialize private API, falling back to public API:');
+            logger.warn({ err: error }, svcLine('TechnicalAnalyzer', 'INIT_ERROR', 'private API failed, public API only'));
             this.usePublicOnly = true;
         }
     }
@@ -53,55 +54,55 @@ export class TechnicalAnalyzer {
         
         for (let attempt = 1; attempt <= maxRetries; attempt++) {
             try {
-                logger.info(`[TechnicalAnalyzer] API call attempt ${attempt}/${maxRetries}`);
+                logger.info(svcLine('TechnicalAnalyzer', 'PRIVATE_ATTEMPT', `${attempt}/${maxRetries}`));
                 const result = await apiCall();
                 if (attempt > 1) {
-                    logger.info(`[TechnicalAnalyzer] API call succeeded on attempt ${attempt}`);
+                    logger.info(svcLine('TechnicalAnalyzer', 'PRIVATE_OK', `attempt ${attempt}`));
                 }
                 return result;
             } catch (error: any) {
                 lastError = error;
-                logger.error(`[TechnicalAnalyzer] API call failed (attempt ${attempt}/${maxRetries}):`, error.message || error);
+                logger.error({ err: error }, svcLine('TechnicalAnalyzer', 'PRIVATE_FAIL', `attempt ${attempt}/${maxRetries}`));
                 
                 if (attempt < maxRetries) {
                     const delay = Math.pow(2, attempt) * 1000; // Exponential backoff: 2s, 4s, 8s
-                    logger.info(`[TechnicalAnalyzer] Retrying in ${delay}ms...`);
+                    logger.info(svcLine('TechnicalAnalyzer', 'PRIVATE_RETRY', `in ${delay}ms`));
                     await new Promise(resolve => setTimeout(resolve, delay));
                 }
             }
         }
         
-        logger.error(`[TechnicalAnalyzer] All API call attempts failed`);
+        logger.error(svcLine('TechnicalAnalyzer', 'PRIVATE_FAILED', `${maxRetries} attempts`));
         throw lastError;
     }
 
     async analyzeSymbol(symbol: string): Promise<string> {
-        logger.info(`[TechnicalAnalyzer] Starting analysis for ${symbol}`);
+        logger.info(svcLine('TechnicalAnalyzer', 'START', symbol));
         
         try {
             // Try to get candlestick data, prefer public API to avoid 403 errors
             let candlesData: any[];
             
             if (this.usePublicOnly) {
-                logger.info(`[TechnicalAnalyzer] Using public API only for ${symbol}`);
+                logger.info(svcLine('TechnicalAnalyzer', 'SOURCE', `${symbol} public only`));
                 candlesData = await this.publicService.getCandlestickData(symbol, '1h', 100);
             } else {
                 try {
                     // First try with public API (more reliable)
-                    logger.info(`[TechnicalAnalyzer] Trying public API first for ${symbol}`);
+                    logger.info(svcLine('TechnicalAnalyzer', 'SOURCE', `${symbol} public first`));
                     candlesData = await this.publicService.getCandlestickData(symbol, '1h', 100);
-                    logger.info(`[TechnicalAnalyzer] Used public API for ${symbol}`);
+                    logger.info(svcLine('TechnicalAnalyzer', 'SOURCE', `${symbol} public ok`));
                 } catch (publicApiError) {
-                    logger.info(`[TechnicalAnalyzer] Public API failed for ${symbol}, trying private API...`);
+                    logger.info(svcLine('TechnicalAnalyzer', 'SOURCE', `${symbol} public failed, trying private`));
                     // Fallback to private API
                     candlesData = await this.retryApiCall(async () => {
                         return await this.binance.candlesticks(symbol, '1h' as TimeFrame, { limit: 100 });
                     }, 2);
-                    logger.info(`[TechnicalAnalyzer] Used private API fallback for ${symbol}`);
+                    logger.info(svcLine('TechnicalAnalyzer', 'SOURCE', `${symbol} private ok`));
                 }
             }
             
-            logger.info(`[TechnicalAnalyzer] Retrieved ${candlesData.length} candles for ${symbol}`);
+            logger.info(svcLine('TechnicalAnalyzer', 'CANDLES', `${symbol} ${candlesData.length}`));
             
             const candles: Candle[] = candlesData.map((candleData: any[]) => ({
                 timestamp: parseInt(candleData[0]),
@@ -208,7 +209,7 @@ export class TechnicalAnalyzer {
             return analysis;
 
         } catch (error: any) {
-            logger.error({ err: error }, `[TechnicalAnalyzer] Error analyzing ${symbol}:`);
+            logger.error({ err: error }, svcLine('TechnicalAnalyzer', 'ERROR', symbol));
             
             // Handle specific error types
             if (error.message && error.message.includes('403')) {

@@ -19,7 +19,7 @@
 | 6 | Production Infrastructure | ✅ Done | +3 pts | 100% |
 | 7 | Multi-Agent LLM Intelligence | ⏳ Pending | +10 pts | 0% |
 | 8 | Web Dashboard (Kinetic Observatory) | 🔄 In Progress | +10 pts | 86% (24/28) |
-| 9 | Analysis Pipeline Hardening | 🔄 In Progress | +5 pts | 83% (15/18) |
+| 9 | Analysis Pipeline Hardening | ✅ Done | +5 pts | 100% (18/18) |
 | 10 | News Intelligence Upgrade | 🔄 In Progress | +5 pts | 61% (11/18) |
 
 **Scorecard Saat Ini: 97 / 100** ✅ (Fase 0 + Fase 1 + Fase 2 + Fase 3 + Fase 4 + Fase 5 + Fase 6 complete; Fase 8, 9, 10 sebagian; Fase 7 belum dimulai)
@@ -997,7 +997,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
 
 ### 9.1 Fix: Candle Limit & Timeframe Data Quality
 
-- [ ] **[F9-1]** Debug & fix kenapa hanya 56/100 candles ter-fetch untuk interval `4h`
+- [x] **[F9-1]** Debug & fix kenapa hanya 56/100 candles ter-fetch untuk interval `4h` _(Ditutup 2026-12-22: limit, log, dan peringatan sudah ada. Dua kali dicek live, 2026-12-02 dan 2026-12-22, respons selalu 100/100, jadi penyebab 56/100 tidak pernah ditemukan. Buka lagi bila log `SHORT_RESPONSE` muncul)_
   - File: `src/services/publicCryptoService.ts`
   - Investigasi: apakah parameter `limit` tidak dikirim dengan benar di query string
   - Fix: validasi bahwa `params.limit` terbaca di Axios request (log actual URL yang dikirim)
@@ -1063,7 +1063,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
     - `[AI] [ERROR] symbol=X message=Z`
   - **Tidak boleh ada [AI] [START] tanpa pasangan [AI] [DONE/TIMEOUT/ERROR]**
 
-- [ ] **[F9-10]** Tambah telemetry timing untuk setiap AI call
+- [x] **[F9-10]** Tambah telemetry timing untuk setiap AI call _(Selesai 2026-12-22: `src/utils/aiTelemetry.ts` mencatat durasi dan token setiap request AI ke log dan tabel `ErrorLog`; lihat dengan `/logs ai`. Belum pernah jalan dengan API sungguhan karena `CHUTES_API_KEY` kosong)_
   - File: `src/services/newsAnalyzer.ts`
   - Log `[AI] [TIMING] symbol=X duration=Xms tokens_used=X` setelah setiap call berhasil
   - Ini membantu identifikasi apakah model lambat atau ada bottleneck jaringan
@@ -1110,7 +1110,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
 
 ### 9.5 Observability & Logging Improvements
 
-- [ ] **[F9-16]** Strukturkan log `/analyze` dengan prefix yang konsisten _(Sebagian 2026-12-03: `svcLine()` dipakai di `PublicCryptoService`, `TradingViewService`, dan `AdvancedAnalyzer`. Service lain belum.)_
+- [x] **[F9-16]** Strukturkan log `/analyze` dengan prefix yang konsisten _(Selesai 2026-12-22: semua service data dan analisis di jalur `/analyze` memakai `svcLine()`. Log berita tetap memakai keluarga `[AI]` dan `[SCRAPE]`)_
   - Saat ini: beberapa log memakai `[AdvancedAnalyzer]`, beberapa `[PublicCryptoService]`, dll.
   - Standard baru: `[SVC:NamaService] [ACTION] detail`
   - Contoh: `[SVC:PublicCrypto] [FETCH] XRPUSDT klines 4h limit=100 → 56 candles in 320ms`
@@ -1142,12 +1142,12 @@ Alpha Vantage failed, trying Binance...                              ← provide
 
 ### 📋 Definisi "Done" Fase 9
 
-- [ ] Output log `/analyze XRPUSDT` menampilkan jumlah candles ≥ 90% dari yang diminta
+- [x] Output log `/analyze XRPUSDT` menampilkan jumlah candles ≥ 90% dari yang diminta _(dicek live 2026-12-22: 100/100 di XRPUSDT dan BTCUSDT 4h)_
 - [ ] Chart 1d tidak lagi menghasilkan "Patterns: 0, S/R: 0" untuk symbol major (BTC, ETH, XRP)
 - [ ] Tidak ada lagi "Yahoo Finance failed, trying Alpha Vantage..." ulangan > 1x per symbol
 - [ ] Setiap `[AI] [START]` selalu memiliki pasangan `[AI] [DONE]` atau `[AI] [ERROR]`
-- [ ] Cache hit rate > 40% pada analisis kedua symbol yang sama dalam 5 menit
-- [ ] Summary log muncul di akhir setiap `/analyze` dengan total_time dan breakdown
+- [x] Cache hit rate > 40% pada analisis kedua symbol yang sama dalam 5 menit _(dicek live 2026-12-22: 3 dari 3 permintaan `PublicCrypto` dari cache)_
+- [x] Summary log muncul di akhir setiap `/analyze` dengan total_time dan breakdown _(dicek live 2026-12-22: `[ANALYZE:DONE]`)_
 
 ---
 

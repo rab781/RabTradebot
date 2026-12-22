@@ -218,18 +218,17 @@ export class NewsAnalyzer {
                 AI_TIMEOUT_MS,
             );
             aiDurationMs = outcome.durationMs;
-            logger.info(`[AI] [TIMING] symbol=${symbol} duration=${outcome.durationMs}ms`);
 
             if (outcome.status === 'done') {
                 aiAnalysis = outcome.value;
                 aiStatus = 'done';
-                logger.info(`[AI] [DONE] symbol=${symbol} sentiment=${aiAnalysis.overallSentiment} direction=${aiAnalysis.marketMovement.direction} confidence=${aiAnalysis.marketMovement.confidence.toFixed(1)}%`);
+                logger.info(`[AI] [DONE] symbol=${symbol} waited=${outcome.durationMs}ms sentiment=${aiAnalysis.overallSentiment} direction=${aiAnalysis.marketMovement.direction} confidence=${aiAnalysis.marketMovement.confidence.toFixed(1)}%`);
             } else if (outcome.status === 'timeout') {
                 aiStatus = 'timeout';
                 logger.warn(`[AI] [TIMEOUT] symbol=${symbol} after ${AI_TIMEOUT_MS / 1000}s; using keyword sentiment`);
             } else {
                 aiStatus = 'error';
-                logger.warn(`[AI] [ERROR] symbol=${symbol} message=${outcome.error}`);
+                logger.warn(`[AI] [ERROR] symbol=${symbol} waited=${outcome.durationMs}ms message=${outcome.error}`);
             }
         } else {
             logger.info(`[AI] [SKIP] symbol=${symbol} configured=${this.chutesService?.isConfigured() ? 'yes' : 'no'} articles=${articles.length} reddit=${reddit.length}`);

@@ -4,6 +4,7 @@ import { NewsAnalyzer } from './newsAnalyzer';
 import { RSI, MACD, BollingerBands, SMA, EMA, ADX, ATR } from 'technicalindicators';
 import { DataFrame } from '../types/dataframe';
 import { logger } from '../utils/logger';
+import { svcLine } from '../utils/serviceLog';
 
 export interface SimpleAnalysisResult {
     symbol: string;
@@ -92,7 +93,7 @@ export class SimpleComprehensiveAnalyzer {
     }
 
     async analyzeComprehensive(symbol: string): Promise<SimpleAnalysisResult> {
-        logger.info(`🔍 Starting comprehensive analysis for ${symbol}...`);
+        logger.info(svcLine('ComprehensiveAnalyzer', 'START', symbol));
 
         const startedAt = Date.now();
         // F9-18: each component's wall time, reported in the summary log.
@@ -237,7 +238,7 @@ export class SimpleComprehensiveAnalyzer {
             };
 
         } catch (error) {
-            logger.error({ err: error }, `Error in comprehensive analysis for ${symbol}:`);
+            logger.error({ err: error }, svcLine('ComprehensiveAnalyzer', 'ERROR', symbol));
             throw error;
         }
     }
@@ -270,7 +271,7 @@ export class SimpleComprehensiveAnalyzer {
 
     // New method for comprehensive analysis compatible with /analyze command
     async analyzeComprehensiveForBot(symbol: string): Promise<any> {
-        logger.info(`🔍 Starting real comprehensive analysis for ${symbol}...`);
+        logger.info(svcLine('ComprehensiveAnalyzer', 'BOT_START', symbol));
 
         try {
             // Use the existing real analysis method
@@ -360,7 +361,7 @@ export class SimpleComprehensiveAnalyzer {
             };
 
         } catch (error) {
-            logger.error({ err: error }, 'Comprehensive analysis error:');
+            logger.error({ err: error }, svcLine('ComprehensiveAnalyzer', 'BOT_ERROR', symbol));
             throw error;
         }
     }
@@ -405,7 +406,7 @@ export class SimpleComprehensiveAnalyzer {
                     results[tf] = 'neutral';
                 }
             } catch (error) {
-                logger.error({ err: error }, `Error analyzing timeframe ${tf}:`);
+                logger.error({ err: error }, svcLine('ComprehensiveAnalyzer', 'TF_ERROR', `${symbol} ${tf}`));
                 results[tf] = 'neutral';
             }
         }));
