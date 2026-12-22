@@ -2,6 +2,7 @@
 // with the operator view's FRESH/STALE indicator and status banner.
 import '../../../public/dashboard.css';
 import './app.css';
+import { startAlerts } from './alerts';
 import { captureTokenFromUrl, describeApiError, getToken } from './api';
 import { byId, setBadge, setBanner } from './ui';
 
@@ -115,6 +116,7 @@ async function navigate(): Promise<void> {
 
 document.addEventListener('DOMContentLoaded', () => {
     captureTokenFromUrl();
+    startAlerts();
     byId('refreshButton').addEventListener('click', () => void refresh());
     window.addEventListener('hashchange', () => void navigate());
     window.setInterval(updateFreshness, 1000);

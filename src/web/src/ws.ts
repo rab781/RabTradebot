@@ -18,6 +18,8 @@ const UNAUTHORIZED = 4401;
 export class MarketSocket {
     private ws: WebSocket | null = null;
     private symbols = new Set<string>();
+    private readonly wanted = new Map<string, string[]>();
+    private state: 'connecting' | 'live' | 'offline' = 'offline';
     private attempt = 0;
     private retryTimer: number | null = null;
     private stopped = true;
@@ -29,14 +31,20 @@ export class MarketSocket {
         return () => this.tickerListeners.delete(fn);
     }
 
+    /** Calls `fn` with the current state at once, then on every change. */
     onState(fn: StateListener): () => void {
         this.stateListeners.add(fn);
+        fn(this.state);
         return () => this.stateListeners.delete(fn);
     }
 
-    /** Replaces the watched symbols. Opens the socket when there is something to watch. */
-    watch(symbols: string[]): void {
-        const next = new Set(symbols.map((s) => s.toUpperCase()));
+    /**
+     * Replaces the symbols one owner watches; the socket follows the union of all owners.
+     * Opens the socket when there is something to watch.
+     */
+    watch(owner: string, symbols: string[]): void {
+        this.wanted.set(owner, symbols);
+        const next = new Set([...this.wanted.values()].flat().map((s) => s.toUpperCase()));
         const same = next.size === this.symbols.size && [...next].every((s) => this.symbols.has(s));
         if (same) return;
         const removed = [...this.symbols].filter((s) => !next.has(s));
@@ -116,6 +124,7 @@ export class MarketSocket {
     }
 
     private emitState(state: 'connecting' | 'live' | 'offline'): void {
+        this.state = state;
         for (const fn of this.stateListeners) fn(state);
     }
 }

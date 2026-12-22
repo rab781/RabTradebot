@@ -151,6 +151,20 @@ th[aria-sort] .sort-button {
 th[aria-sort='descending'] .sort-button::after { content: ' ↓'; }
 th[aria-sort='ascending'] .sort-button::after { content: ' ↑'; }
 
+/* Price line of an open position, inside a table cell. */
+.equity-chart.sparkline {
+  width: 120px;
+  height: 32px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.sparkline .entry {
+  stroke: var(--muted);
+  stroke-dasharray: 3 3;
+}
+
 /* Winning and losing trades per month. */
 .outcome-chart { height: 140px; margin-top: 9px; }
 .outcome-chart .axis { stroke: var(--muted); vector-effect: non-scaling-stroke; }

@@ -1,6 +1,6 @@
 // Charts as inline SVG: the equity curve shared by the Portfolio and Backtest pages,
-// and the monthly win/loss bars of a backtest.
-import { EquityPoint, equityPath, formatMoney, MonthlyOutcome } from './format';
+// the monthly win/loss bars of a backtest, and the price line of an open position.
+import { EquityPoint, equityPath, formatMoney, formatNumber, MonthlyOutcome, sparklinePath } from './format';
 import { byId, setText } from './ui';
 
 const CHART_W = 800;
@@ -96,4 +96,32 @@ export function renderOutcomeChart(id: string, months: MonthlyOutcome[]): void {
     setText(byId(`${id}First`), months.length ? months[0].month : '—');
     setText(byId(`${id}Last`), months.length ? months[months.length - 1].month : '—');
     setText(byId(`${id}Note`), `Most in one month: ${up} above the line, ${down} below`);
+}
+
+const SPARK_W = 120;
+const SPARK_H = 32;
+
+/** F8-17: recent prices of one position, with a dashed line at the entry price. Null when there is too little data. */
+export function priceSparkline(symbol: string, prices: number[], entry: number): SVGSVGElement | null {
+    const path = sparklinePath(prices, entry, SPARK_W, SPARK_H);
+    if (!path) return null;
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'equity-chart sparkline');
+    svg.setAttribute('viewBox', `0 0 ${SPARK_W} ${SPARK_H}`);
+    svg.setAttribute('role', 'img');
+    const label = `${symbol}, last 48 hours: low ${formatNumber(Math.min(...prices))}, high ${formatNumber(Math.max(...prices))}. Dashed line: entry ${formatNumber(entry)}`;
+    svg.setAttribute('aria-label', label);
+    const title = document.createElementNS(SVG_NS, 'title');
+    title.textContent = label;
+    const zero = document.createElementNS(SVG_NS, 'line');
+    zero.setAttribute('class', 'entry');
+    zero.setAttribute('x1', '0');
+    zero.setAttribute('x2', String(SPARK_W));
+    zero.setAttribute('y1', String(path.entryY));
+    zero.setAttribute('y2', String(path.entryY));
+    const line = document.createElementNS(SVG_NS, 'polyline');
+    line.setAttribute('class', 'line');
+    line.setAttribute('points', path.points);
+    svg.append(title, zero, line);
+    return svg;
 }

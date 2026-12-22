@@ -205,6 +205,11 @@ export interface BacktestJobView {
     } | null;
 }
 
+export interface CandleCloseView {
+    time: number; // open time, ms
+    close: number;
+}
+
 export interface SignalView {
     timestamp: string;
     symbol: string;

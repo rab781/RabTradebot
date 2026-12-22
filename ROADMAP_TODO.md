@@ -18,7 +18,7 @@
 | 5 | Strategy Optimization | ✅ Done | +8 pts | 100% |
 | 6 | Production Infrastructure | ✅ Done | +3 pts | 100% |
 | 7 | Multi-Agent LLM Intelligence | ⏳ Pending | +10 pts | 0% |
-| 8 | Web Dashboard (Kinetic Observatory) | 🔄 In Progress | +10 pts | 82% (23/28) |
+| 8 | Web Dashboard (Kinetic Observatory) | 🔄 In Progress | +10 pts | 86% (24/28) |
 | 9 | Analysis Pipeline Hardening | 🔄 In Progress | +5 pts | 83% (15/18) |
 | 10 | News Intelligence Upgrade | 🔄 In Progress | +5 pts | 61% (11/18) |
 
@@ -865,11 +865,11 @@
   - **Widget: Open Positions** — tabel posisi aktif dengan unrealized PnL, SL/TP levels
   - **Widget: Recent Orders** — 10 order terakhir (filled, cancelled, pending)
 
-- [ ] **[F8-17]** Implementasi live price chart (sparkline) untuk setiap open position
+- [x] **[F8-17]** Implementasi live price chart (sparkline) untuk setiap open position _(Selesai dengan perubahan 2026-12-22: garis harga 48 jam (candle 1h) di tabel posisi dengan garis entry, titik terakhir mengikuti harga live. SVG sendiri, tanpa `lightweight-charts`. Endpoint baru `GET /api/market/candles`)_
   - Gunakan library `lightweight-charts` (TradingView's library, open source)
   - Update chart secara real-time dari WebSocket data
 
-- [ ] **[F8-18]** Implementasi "Quick Action" buttons
+- [ ] **[F8-18]** Implementasi "Quick Action" buttons _(🟡 Sebagian 2026-12-22: Set Alert selesai (`src/web/src/alerts.ts`, disimpan di browser, hanya dicek selama tab dashboard terbuka). Close Position belum: bot belum punya perintah untuk menutup satu posisi, hanya `/livetrade kill`)_
   - **[Close Position]** — kirim request ke bot via Telegram deep link
   - **[Set Alert]** — simpan price alert ke localStorage, notify via browser notification API
 

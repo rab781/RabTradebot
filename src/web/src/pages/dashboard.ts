@@ -1,10 +1,23 @@
 // F8-16: main dashboard — balance, live strategy and qualification, open positions
-// with live prices, recent closed trades.
+// with live prices and a 48-hour price line, price alerts, recent closed trades.
 import type { Page } from '../main';
-import { getJson, LiveStatusView, PortfolioView, PositionView, TradeView } from '../api';
-import { formatDuration, formatFractionPct, formatMoney, formatNumber, formatPct, formatTime, toneOf } from '../format';
-import { addEmptyRow, addRow, byId, clear, fillList, mountTemplate, renderList, setBadge, setText } from '../ui';
+import { addAlert, askForNotifications, describeAlert, listAlerts, notificationState, onAlertsChange, removeAlert } from '../alerts';
+import { alertLimitError } from '../alertRules';
+import { CandleCloseView, describeApiError, getJson, LiveStatusView, PortfolioView, PositionView, TradeView } from '../api';
+import { formatDuration, formatFractionPct, formatMoney, formatNumber, formatPct, formatTime, normalizeSymbol, toneOf } from '../format';
+import { priceSparkline } from '../chart';
+import { addEmptyRow, addRow, byId, clear, fillList, mountTemplate, renderList, setBadge, setBanner, setText } from '../ui';
 import { marketSocket } from '../ws';
+
+const CANDLES_REFRESH_MS = 5 * 60_000;
+const NOTIFICATION_TEXT = {
+    on: 'Browser notifications are on.',
+    ask: 'The browser asks for permission to notify you when you add the first alert.',
+    blocked: 'Browser notifications are blocked for this site, so alerts only show on this page.',
+    unavailable: 'This browser or address does not support notifications, so alerts only show on this page.',
+};
+
+const candlesUrl = (symbol: string) => `/api/market/candles?symbol=${encodeURIComponent(symbol)}&interval=1h&limit=48`;
 
 const TEMPLATE = `
   <section class="metrics">
@@ -30,8 +43,25 @@ const TEMPLATE = `
     <div class="title-row"><h2>Open positions</h2><span id="openCount" class="badge neutral">0</span></div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Entry</th><th>Price</th><th>Unrealized P&amp;L</th><th>Stop</th><th>Target</th><th>Opened</th></tr></thead>
+        <thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Entry</th><th>Price</th><th>48 hours</th><th>Unrealized P&amp;L</th><th>Stop</th><th>Target</th><th>Opened</th></tr></thead>
         <tbody id="positionsBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="title-row"><h2>Price alerts</h2><span id="alertCount" class="badge neutral">0</span></div>
+    <p class="muted">Checked only while the dashboard is open in a browser tab. Saved in this browser; an alert never places an order. <span id="alertNotify"></span></p>
+    <div class="symbol-row filter-row">
+      <label class="muted">Symbol <input id="alertSymbol" type="text" maxlength="20" value="BTCUSDT" /></label>
+      <label class="muted">When price <select id="alertDirection"><option value="above">Rises to</option><option value="below">Falls to</option></select></label>
+      <label class="muted">Price (USDT) <input id="alertPrice" type="number" min="0" step="any" /></label>
+      <button id="alertAdd" type="button">Add alert</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Alert</th><th>Created</th><th>Status</th><th>Reached</th><th>Price then</th><th>Action</th></tr></thead>
+        <tbody id="alertsBody"></tbody>
       </table>
     </div>
   </section>
@@ -56,6 +86,7 @@ function signedClass(node: HTMLElement, value: number | null): void {
 export function createPage(): Page {
     let positions: PositionView[] = [];
     const livePrices = new Map<string, number>();
+    const candles = new Map<string, { closes: number[]; at: number }>();
     let socketState: 'connecting' | 'live' | 'offline' = 'offline';
 
     function renderPriceSource(): void {
@@ -70,7 +101,7 @@ export function createPage(): Page {
         clear(body);
         setText(byId('openCount'), String(positions.length));
         if (!positions.length) {
-            addEmptyRow(body, 9, 'No open live positions.');
+            addEmptyRow(body, 10, 'No open live positions.');
         }
         let total = 0;
         let known = true;
@@ -85,16 +116,101 @@ export function createPage(): Page {
                 formatNumber(p.quantity),
                 formatNumber(p.entryPrice),
                 formatNumber(price),
+                '—',
                 { text: formatMoney(pnl, true), tone: toneOf(pnl) },
                 formatNumber(p.stopLoss),
                 p.takeProfit ? formatNumber(p.takeProfit) : 'Strategy exit',
                 formatTime(p.entryTime),
             ]);
+            const closes = candles.get(p.symbol)?.closes ?? [];
+            const chart = priceSparkline(p.symbol, price === null ? closes : [...closes, price], p.entryPrice);
+            if (chart && closes.length) body.lastElementChild!.children[5].replaceChildren(chart);
         }
         const pnlNode = byId('mPnl');
         const value = positions.length === 0 ? 0 : known ? total : null;
         pnlNode.textContent = formatMoney(value, true);
         signedClass(pnlNode, value);
+    }
+
+    /** Loads the price lines on their own: a failure leaves a dash and does not fail the page. */
+    async function loadCandles(): Promise<void> {
+        const due = [...new Set(positions.map((p) => p.symbol))].filter((s) => Date.now() - (candles.get(s)?.at ?? 0) > CANDLES_REFRESH_MS);
+        if (!due.length) return;
+        await Promise.all(
+            due.map(async (symbol) => {
+                const previous = candles.get(symbol)?.closes ?? [];
+                candles.set(symbol, { closes: previous, at: Date.now() });
+                try {
+                    const rows = await getJson<CandleCloseView[]>(candlesUrl(symbol));
+                    candles.set(symbol, { closes: rows.map((r) => r.close), at: Date.now() });
+                } catch {
+                    // Keep the previous line; the next round after CANDLES_REFRESH_MS tries again.
+                }
+            })
+        );
+        if (document.getElementById('positionsBody')) renderPositions();
+    }
+
+    function renderAlerts(): void {
+        const alerts = listAlerts();
+        const body = byId('alertsBody');
+        clear(body);
+        setText(byId('alertCount'), `${alerts.filter((a) => a.triggeredAt === null).length} WAITING`);
+        setText(byId('alertNotify'), NOTIFICATION_TEXT[notificationState()]);
+        if (!alerts.length) {
+            addEmptyRow(body, 6, 'No price alerts yet.');
+            return;
+        }
+        for (const a of [...alerts].reverse()) {
+            addRow(body, [
+                describeAlert(a),
+                formatTime(a.createdAt),
+                a.triggeredAt ? { text: 'REACHED', tone: 'good' } : { text: 'WAITING', tone: 'neutral' },
+                formatTime(a.triggeredAt),
+                formatNumber(a.triggeredPrice),
+                '',
+            ]);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = 'Remove';
+            button.setAttribute('aria-label', `Remove alert: ${describeAlert(a)}`);
+            button.addEventListener('click', () => removeAlert(a.id));
+            body.lastElementChild!.lastElementChild!.replaceChildren(button);
+        }
+    }
+
+    async function submitAlert(): Promise<void> {
+        const symbol = normalizeSymbol(byId<HTMLInputElement>('alertSymbol').value);
+        const priceInput = byId<HTMLInputElement>('alertPrice');
+        const price = Number(priceInput.value);
+        const direction = byId<HTMLSelectElement>('alertDirection').value === 'below' ? 'below' : 'above';
+        if (!symbol) {
+            setBanner('Symbol must be 5-20 letters or digits, for example BTCUSDT.', true);
+            return;
+        }
+        if (!Number.isFinite(price) || price <= 0) {
+            setBanner('Enter an alert price above zero.', true);
+            return;
+        }
+        const limit = alertLimitError(listAlerts(), symbol);
+        if (limit) {
+            setBanner(limit, true);
+            return;
+        }
+        const button = byId<HTMLButtonElement>('alertAdd');
+        button.disabled = true;
+        try {
+            await askForNotifications();
+            // A symbol Binance does not know would wait forever, so look it up first.
+            await getJson<CandleCloseView[]>(candlesUrl(symbol));
+            const error = addAlert(symbol, direction, price);
+            setBanner(error ?? `Alert added: ${describeAlert({ symbol, direction, price })}.`, error !== null);
+            if (!error && priceInput.isConnected) priceInput.value = '';
+        } catch (error) {
+            setBanner(`Could not add the alert: ${describeApiError(error)}`, true);
+        } finally {
+            button.disabled = false;
+        }
     }
 
     function renderPortfolio(view: PortfolioView): void {
@@ -108,8 +224,9 @@ export function createPage(): Page {
         setText(byId('mOpen'), String(positions.length));
         setText(byId('mMargin'), `Capital in positions: ${formatMoney(view.marginUsed)} USDT`);
         renderPositions();
-        marketSocket.watch(positions.map((p) => p.symbol));
+        marketSocket.watch('positions', positions.map((p) => p.symbol));
         renderPriceSource();
+        void loadCandles();
     }
 
     function renderLive(view: LiveStatusView): void {
@@ -190,13 +307,23 @@ export function createPage(): Page {
             offs.push(
                 marketSocket.onTicker((msg) => {
                     livePrices.set(msg.symbol, msg.price);
-                    renderPositions();
+                    if (positions.some((p) => p.symbol === msg.symbol)) renderPositions();
                 }),
+                onAlertsChange(renderAlerts),
                 marketSocket.onState((state) => {
                     socketState = state;
                     renderPriceSource();
                 })
             );
+            renderAlerts();
+            const symbolInput = byId<HTMLInputElement>('alertSymbol');
+            symbolInput.addEventListener('input', () => (symbolInput.value = symbolInput.value.toUpperCase()));
+            for (const id of ['alertSymbol', 'alertPrice']) {
+                byId(id).addEventListener('keydown', (e) => {
+                    if ((e as KeyboardEvent).key === 'Enter' && !byId<HTMLButtonElement>('alertAdd').disabled) void submitAlert();
+                });
+            }
+            byId('alertAdd').addEventListener('click', () => void submitAlert());
         },
         async refresh() {
             const [portfolio, live, recent] = await Promise.all([
@@ -210,7 +337,7 @@ export function createPage(): Page {
         },
         unmount() {
             offs.forEach((off) => off());
-            marketSocket.watch([]);
+            marketSocket.watch('positions', []);
         },
     };
 }

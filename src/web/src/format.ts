@@ -162,6 +162,25 @@ export interface EquityPoint {
     equity: number;
 }
 
+/** Maps prices onto a small chart. The entry price is always inside the range, so the line shows which side price is on. */
+export function sparklinePath(
+    prices: number[],
+    entry: number,
+    width: number,
+    height: number,
+    pad = 2
+): { points: string; entryY: number } | null {
+    if (prices.length < 2) return null;
+    const min = Math.min(entry, ...prices);
+    const max = Math.max(entry, ...prices);
+    const y = (v: number) => (max === min ? height / 2 : pad + (height - pad * 2) * (1 - (v - min) / (max - min)));
+    const step = (width - pad * 2) / (prices.length - 1);
+    return {
+        points: prices.map((p, i) => `${(pad + i * step).toFixed(1)},${y(p).toFixed(1)}`).join(' '),
+        entryY: Number(y(entry).toFixed(1)),
+    };
+}
+
 /** Maps an equity curve onto an SVG viewBox. Returns the polyline points and the zero line's y. */
 export function equityPath(
     points: EquityPoint[],

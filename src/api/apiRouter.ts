@@ -281,6 +281,18 @@ async function currentPriceFor(symbol: string): Promise<number | null> {
     }
 }
 
+const CANDLE_INTERVALS = ['15m', '1h', '4h', '1d'];
+const MAX_CANDLES = 200;
+
+/** Parses ?symbol=X&interval=1h&limit=N. Returns an error string for a bad symbol or interval. */
+export function parseCandleQuery(query: Record<string, unknown>): { symbol: string; interval: string; limit: number } | { error: string } {
+    const symbol = String(query.symbol ?? '').trim().toUpperCase();
+    if (!/^[A-Z0-9]{5,20}$/.test(symbol)) return { error: 'symbol must be 5-20 letters or digits, for example BTCUSDT' };
+    const interval = query.interval === undefined ? '1h' : String(query.interval);
+    if (!CANDLE_INTERVALS.includes(interval)) return { error: `interval must be one of ${CANDLE_INTERVALS.join(', ')}` };
+    return { symbol, interval, limit: clampInt(query.limit, 48, 2, MAX_CANDLES) };
+}
+
 function parseJsonOrNull(raw: string | null): unknown {
     if (!raw) return null;
     try {
@@ -506,6 +518,25 @@ export function createApiRouter(): Router {
             return;
         }
         res.json(backtestJobs.list().map((j) => ({ ...j, summary: j.summary ? { ...j.summary, equityCurve: [] } : null })));
+    });
+
+    // F8-17: GET /api/market/candles?symbol=X&interval=1h&limit=48 (closing prices of finished candles, oldest first)
+    router.get('/market/candles', async (req: Request, res: Response) => {
+        const parsed = parseCandleQuery(req.query as Record<string, unknown>);
+        if ('error' in parsed) {
+            res.status(400).json({ error: parsed.error });
+            return;
+        }
+        try {
+            const rows = await market.getCandlestickData(parsed.symbol, parsed.interval, parsed.limit);
+            res.json(rows.map((r) => ({ time: Number(r[0]), close: Number(r[4]) })));
+        } catch (error) {
+            if (error instanceof Error && error.message.startsWith('Invalid symbol')) {
+                res.status(404).json({ error: `Binance does not list ${parsed.symbol}` });
+                return;
+            }
+            fail(res, error, 'GET /market/candles');
+        }
     });
 
     // F8 dashboard: GET /api/live/status (strategy, session, halt, qualification)
