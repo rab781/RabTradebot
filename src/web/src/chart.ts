@@ -1,9 +1,11 @@
-// Equity curve as inline SVG, shared by the Portfolio and Backtest pages.
-import { EquityPoint, equityPath, formatMoney } from './format';
+// Charts as inline SVG: the equity curve shared by the Portfolio and Backtest pages,
+// and the monthly win/loss bars of a backtest.
+import { EquityPoint, equityPath, formatMoney, MonthlyOutcome } from './format';
 import { byId, setText } from './ui';
 
 const CHART_W = 800;
 const CHART_H = 220;
+const BARS_H = 140;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** Static markup for one chart; `id` and `label` are literals from the page templates. */
@@ -44,4 +46,54 @@ export function renderEquityChart(id: string, curve: EquityPoint[], emptyText: s
     }
     setText(byId(`${id}Min`), path.points ? `Low ${formatMoney(path.min, true)} USDT` : '—');
     setText(byId(`${id}Max`), path.points ? `High ${formatMoney(path.max, true)} USDT` : '—');
+}
+
+export function outcomeChartMarkup(id: string, label: string): string {
+    return `
+    <svg id="${id}" class="equity-chart outcome-chart" viewBox="0 0 ${CHART_W} ${BARS_H}" preserveAspectRatio="none" role="img" aria-label="${label}"></svg>
+    <div class="chart-scale muted"><span id="${id}First">—</span><span id="${id}Note">—</span><span id="${id}Last">—</span></div>`;
+}
+
+/** One bar per month: wins (then breakeven) above the line, losses below. Direction carries the meaning, colour repeats it. */
+export function renderOutcomeChart(id: string, months: MonthlyOutcome[]): void {
+    const svg = byId(id) as unknown as SVGSVGElement;
+    svg.replaceChildren();
+    const up = Math.max(0, ...months.map((m) => m.wins + m.breakeven));
+    const down = Math.max(0, ...months.map((m) => m.losses));
+    const pad = 8;
+    const unit = (BARS_H - pad * 2) / (up + down || 1);
+    const axis = pad + up * unit;
+    const slot = (CHART_W - pad * 2) / (months.length || 1);
+
+    months.forEach((m, i) => {
+        const group = document.createElementNS(SVG_NS, 'g');
+        const title = document.createElementNS(SVG_NS, 'title');
+        title.textContent = `${m.month}: ${m.wins} won, ${m.losses} lost, ${m.breakeven} breakeven`;
+        group.appendChild(title);
+        const bar = (cls: string, y: number, count: number) => {
+            if (!count) return;
+            const rect = document.createElementNS(SVG_NS, 'rect');
+            rect.setAttribute('class', cls);
+            rect.setAttribute('x', (pad + i * slot + slot * 0.1).toFixed(1));
+            rect.setAttribute('width', (slot * 0.8).toFixed(1));
+            rect.setAttribute('y', y.toFixed(1));
+            rect.setAttribute('height', (count * unit).toFixed(1));
+            group.appendChild(rect);
+        };
+        bar('bar-win', axis - m.wins * unit, m.wins);
+        bar('bar-even', axis - (m.wins + m.breakeven) * unit, m.breakeven);
+        bar('bar-loss', axis, m.losses);
+        svg.appendChild(group);
+    });
+    const line = document.createElementNS(SVG_NS, 'line');
+    line.setAttribute('class', 'axis');
+    line.setAttribute('x1', '0');
+    line.setAttribute('x2', String(CHART_W));
+    line.setAttribute('y1', axis.toFixed(1));
+    line.setAttribute('y2', axis.toFixed(1));
+    svg.appendChild(line);
+
+    setText(byId(`${id}First`), months.length ? months[0].month : '—');
+    setText(byId(`${id}Last`), months.length ? months[months.length - 1].month : '—');
+    setText(byId(`${id}Note`), `Most in one month: ${up} above the line, ${down} below`);
 }

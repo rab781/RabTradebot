@@ -1,5 +1,5 @@
 // F8-23/F8-24: performance from closed trades, equity curve, trade history with a
-// symbol filter, CSV export.
+// symbol, date and result filter, CSV export, and a print layout for PDF.
 import type { Page } from '../main';
 import { describeApiError, getJson, PerformanceView, TradeView } from '../api';
 import {
@@ -9,6 +9,7 @@ import {
     formatNumber,
     formatPct,
     formatTime,
+    localDayIso,
     monthlyGrid,
     normalizeSymbol,
     toCsv,
@@ -52,12 +53,16 @@ const TEMPLATE = `
 
   <section class="card">
     <div class="title-row"><h2>Trade history</h2><span id="historyCount" class="badge neutral">0</span></div>
-    <div class="symbol-row">
-      <label for="symbolFilter" class="muted">Symbol</label>
-      <input id="symbolFilter" type="text" maxlength="20" placeholder="All" />
+    <div class="symbol-row filter-row">
+      <label class="muted">Symbol <input id="symbolFilter" type="text" maxlength="20" placeholder="All" /></label>
+      <label class="muted">Closed from <input id="fromFilter" type="date" /></label>
+      <label class="muted">to <input id="toFilter" type="date" /></label>
+      <label class="muted">Result <select id="resultFilter"><option value="">All</option><option value="win">Winning</option><option value="loss">Losing</option></select></label>
       <button id="applyFilter" type="button">Apply</button>
       <button id="exportCsv" type="button">Export CSV</button>
+      <button id="exportPdf" type="button">Export PDF</button>
     </div>
+    <p class="muted" id="filterNote"></p>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Closed</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Entry</th><th>Exit</th><th>P&amp;L</th><th>P&amp;L %</th><th>Held</th><th>Strategy</th></tr></thead>
@@ -68,14 +73,26 @@ const TEMPLATE = `
   </section>
 `;
 
-function tradesUrl(symbol: string | null, offset: number): string {
+interface Filters {
+    symbol: string | null;
+    from: string | null; // ISO, inclusive
+    to: string | null; // ISO, exclusive
+    result: string;
+}
+
+const NO_FILTER_NOTE = 'The filters apply to this table only, not to the figures above.';
+
+function tradesUrl({ symbol, from, to, result }: Filters, offset: number): string {
     const q = new URLSearchParams({ status: 'closed', limit: String(PAGE_SIZE), offset: String(offset) });
     if (symbol) q.set('symbol', symbol);
+    if (from) q.set('from', from);
+    if (to) q.set('to', to);
+    if (result) q.set('result', result);
     return `/api/trades?${q.toString()}`;
 }
 
 export function createPage(): Page {
-    let symbol: string | null = null;
+    let filters: Filters = { symbol: null, from: null, to: null, result: '' };
     let trades: TradeView[] = [];
     let hasMore = false;
 
@@ -126,7 +143,7 @@ export function createPage(): Page {
         setText(byId('historyCount'), `${trades.length}${hasMore ? '+' : ''}`);
         byId('loadMore').hidden = !hasMore;
         if (!trades.length) {
-            addEmptyRow(body, 10, symbol ? `No closed trades for ${symbol}.` : 'No closed trades yet.');
+            addEmptyRow(body, 10, filters.symbol || filters.from || filters.to || filters.result ? 'No closed trades match the filters.' : 'No closed trades yet.');
             return;
         }
         for (const t of trades) {
@@ -146,7 +163,7 @@ export function createPage(): Page {
     }
 
     async function loadFirstPage(): Promise<void> {
-        const page = await getJson<TradeView[]>(tradesUrl(symbol, 0));
+        const page = await getJson<TradeView[]>(tradesUrl(filters, 0));
         trades = page;
         hasMore = page.length === PAGE_SIZE;
         renderTrades();
@@ -156,7 +173,7 @@ export function createPage(): Page {
         const button = byId<HTMLButtonElement>('loadMore');
         button.disabled = true;
         try {
-            const page = await getJson<TradeView[]>(tradesUrl(symbol, trades.length));
+            const page = await getJson<TradeView[]>(tradesUrl(filters, trades.length));
             trades = trades.concat(page);
             hasMore = page.length === PAGE_SIZE;
             renderTrades();
@@ -174,7 +191,26 @@ export function createPage(): Page {
             setBanner('Symbol must be 5-20 letters or digits, for example BTCUSDT.', true);
             return;
         }
-        symbol = raw ? normalizeSymbol(raw) : null;
+        const fromDay = byId<HTMLInputElement>('fromFilter').value;
+        const toDay = byId<HTMLInputElement>('toFilter').value;
+        if (fromDay && toDay && fromDay > toDay) {
+            setBanner('The start date must not be after the end date.', true);
+            return;
+        }
+        filters = {
+            symbol: raw ? normalizeSymbol(raw) : null,
+            from: localDayIso(fromDay),
+            to: localDayIso(toDay, 1), // the end day is included
+            result: byId<HTMLSelectElement>('resultFilter').value,
+        };
+        // Stated in words because the PDF leaves the filter fields out.
+        const active = [
+            filters.symbol,
+            fromDay && `closed from ${fromDay}`,
+            toDay && `closed up to ${toDay}`,
+            filters.result && (filters.result === 'win' ? 'winning trades' : 'losing trades'),
+        ].filter(Boolean);
+        setText(byId('filterNote'), active.length ? `Filtered: ${active.join(', ')}. The figures above cover all closed trades.` : NO_FILTER_NOTE);
         void loadFirstPage().catch((error) => setBanner(`Could not load trades: ${describeApiError(error)}`, true));
     }
 
@@ -186,18 +222,19 @@ export function createPage(): Page {
         const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
         const a = document.createElement('a');
         a.href = url;
-        a.download = `rabtradebot-trades${symbol ? `-${symbol}` : ''}-${new Date().toISOString().slice(0, 10)}.csv`;
+        a.download = `rabtradebot-trades${filters.symbol ? `-${filters.symbol}` : ''}-${new Date().toISOString().slice(0, 10)}.csv`;
         a.click();
         URL.revokeObjectURL(url);
     }
 
     return {
         title: 'Portfolio',
-        subtitle: 'Performance of closed live trades. The CSV export holds the rows loaded below.',
+        subtitle: 'Performance of closed live trades. The CSV and PDF exports hold the rows loaded below.',
         pollMs: 30_000,
         loadedText: 'Portfolio loaded. Read only.',
         mount(container) {
             mountTemplate(container, TEMPLATE);
+            setText(byId('filterNote'), NO_FILTER_NOTE);
             const input = byId<HTMLInputElement>('symbolFilter');
             input.addEventListener('input', () => (input.value = input.value.toUpperCase()));
             input.addEventListener('keydown', (e) => {
@@ -205,6 +242,8 @@ export function createPage(): Page {
             });
             byId('applyFilter').addEventListener('click', applyFilter);
             byId('exportCsv').addEventListener('click', exportCsv);
+            // The browser's print dialog saves as PDF; app.css has the print layout.
+            byId('exportPdf').addEventListener('click', () => window.print());
             byId('loadMore').addEventListener('click', () => void loadMore());
         },
         async refresh() {

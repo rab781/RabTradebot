@@ -2,14 +2,28 @@
 // bot, polled for status) and list the saved results from the database.
 import type { Page } from '../main';
 import { BacktestJobView, BacktestResultView, describeApiError, getJson, postJson } from '../api';
-import { formatMoney, formatNumber, formatPct, formatTime, normalizeSymbol, toneOf } from '../format';
-import { equityChartMarkup, renderEquityChart } from '../chart';
+import { formatMoney, formatNumber, formatPct, formatTime, monthlyOutcomes, normalizeSymbol, sortBy, toneOf } from '../format';
+import { equityChartMarkup, outcomeChartMarkup, renderEquityChart, renderOutcomeChart } from '../chart';
 import { addEmptyRow, addRow, byId, clear, fillList, mountTemplate, setBadge, setBanner, setText, Tone } from '../ui';
 
 const LIMIT = 100;
 const JOB_POLL_MS = 3000;
 const MIN_DAYS = 7;
 const MAX_DAYS = 1460;
+
+/** Columns of the saved results table, in order, with the value each one sorts by. */
+const COLUMNS: Array<{ label: string; value: (r: BacktestResultView) => string | number | null }> = [
+    { label: 'Saved', value: (r) => r.createdAt },
+    { label: 'Strategy', value: (r) => r.strategy },
+    { label: 'Symbol', value: (r) => r.symbol },
+    { label: 'TF', value: (r) => r.timeframe },
+    { label: 'Period', value: (r) => new Date(r.period.end).getTime() - new Date(r.period.start).getTime() },
+    { label: 'Trades', value: (r) => r.totalTrades },
+    { label: 'Win rate', value: (r) => r.winRate },
+    { label: 'Return', value: (r) => r.roi },
+    { label: 'Sharpe', value: (r) => r.sharpe },
+    { label: 'Max DD', value: (r) => r.maxDrawdown },
+];
 
 const PHASE_LABEL: Record<BacktestJobView['phase'], [string, Tone]> = {
     queued: ['QUEUED', 'neutral'],
@@ -42,12 +56,16 @@ const TEMPLATE = `
     </div>
     <dl id="jobList"></dl>
     <div id="jobChart" class="job-chart" hidden>${equityChartMarkup('jobEquity', 'Cumulative profit over the closed trades of this backtest')}
+      <div id="jobOutcomes">
+        <p class="muted card-note">Trades closed per month (UTC): wins above the line, losses below.</p>
+        ${outcomeChartMarkup('jobBars', 'Winning and losing trades per month in this backtest')}
+      </div>
     </div>
   </section>
 
   <section class="card">
     <div class="title-row"><h2>Saved backtest results</h2><span id="resultCount" class="badge neutral">0</span></div>
-    <p class="muted">Results saved by /backtest and by the live qualification gate, newest first.</p>
+    <p class="muted">Results saved by /backtest and by the live qualification gate, the latest ${LIMIT}. Select a column to sort; Period sorts by length.</p>
     <div class="symbol-row">
       <label for="strategyFilter" class="muted">Strategy</label>
       <input id="strategyFilter" type="text" maxlength="60" placeholder="All" class="keep-case" />
@@ -55,7 +73,7 @@ const TEMPLATE = `
     </div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Saved</th><th>Strategy</th><th>Symbol</th><th>TF</th><th>Period</th><th>Trades</th><th>Win rate</th><th>Return</th><th>Sharpe</th><th>Max DD</th></tr></thead>
+        <thead><tr id="resultsHead">${COLUMNS.map((c, i) => `<th><button type="button" class="sort-button" data-column="${i}">${c.label}</button></th>`).join('')}</tr></thead>
         <tbody id="resultsBody"></tbody>
       </table>
     </div>
@@ -69,6 +87,9 @@ function day(value: string): string {
 
 export function createPage(): Page {
     let strategy = '';
+    let results: BacktestResultView[] = [];
+    let sortColumn = 0;
+    let sortDescending = true;
     let jobId: string | null = null;
     let jobTimer: number | null = null;
 
@@ -109,6 +130,8 @@ export function createPage(): Page {
             // The API sends the balance after each trade; the chart shows profit from zero, like Portfolio.
             const curve = r.equityCurve.map((p) => ({ time: p.time, equity: p.equity - r.startingBalance }));
             renderEquityChart('jobEquity', curve, 'No closed trades in this backtest.');
+            byId('jobOutcomes').hidden = !curve.length;
+            renderOutcomeChart('jobBars', monthlyOutcomes(curve));
         }
     }
 
@@ -158,7 +181,19 @@ export function createPage(): Page {
         }
     }
 
-    function render(rows: BacktestResultView[]): void {
+    function sortByColumn(column: number): void {
+        // A new column starts with the largest or latest first; selecting it again reverses it.
+        sortDescending = column === sortColumn ? !sortDescending : true;
+        sortColumn = column;
+        render();
+    }
+
+    function render(): void {
+        const rows = sortBy(results, COLUMNS[sortColumn].value, sortDescending);
+        [...byId('resultsHead').children].forEach((th, i) => {
+            if (i === sortColumn) th.setAttribute('aria-sort', sortDescending ? 'descending' : 'ascending');
+            else th.removeAttribute('aria-sort');
+        });
         const body = byId('resultsBody');
         clear(body);
         setText(byId('resultCount'), String(rows.length));
@@ -185,7 +220,8 @@ export function createPage(): Page {
     async function load(): Promise<void> {
         const q = new URLSearchParams({ limit: String(LIMIT) });
         if (strategy) q.set('strategy', strategy);
-        render(await getJson<BacktestResultView[]>(`/api/backtest/results?${q.toString()}`));
+        results = await getJson<BacktestResultView[]>(`/api/backtest/results?${q.toString()}`);
+        render();
     }
 
     return {
@@ -213,6 +249,9 @@ export function createPage(): Page {
                 if (e.key === 'Enter') apply();
             });
             byId('applyStrategy').addEventListener('click', apply);
+            for (const button of byId('resultsHead').querySelectorAll('button')) {
+                button.addEventListener('click', () => sortByColumn(Number(button.dataset.column)));
+            }
         },
         refresh: load,
         unmount: stopPolling,

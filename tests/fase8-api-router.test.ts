@@ -1,5 +1,6 @@
 import {
     parseTradeQuery,
+    tradeWhere,
     toTradeView,
     computePerformance,
     unrealizedPnl,
@@ -24,6 +25,29 @@ describe('F8-3 trade query parsing', () => {
         expect(parseTradeQuery({ limit: '5000', offset: '-3' })).toMatchObject({ limit: 200, offset: 0 });
         expect(parseTradeQuery({ limit: '0' })).toMatchObject({ limit: 1 });
         expect(parseTradeQuery({ limit: 'abc' })).toMatchObject({ limit: 50 });
+    });
+
+    test('date range and result become a filter on closed trades', () => {
+        const q = parseTradeQuery({ status: 'closed', symbol: 'btcusdt', from: '2026-12-01', to: '2026-12-08T17:00:00.000Z', result: 'WIN' });
+        if ('error' in q) throw new Error(q.error);
+        expect(tradeWhere(q)).toEqual({
+            status: 'CLOSED',
+            symbol: 'BTCUSDT',
+            exitTime: { gte: new Date('2026-12-01T00:00:00Z'), lt: new Date('2026-12-08T17:00:00Z') },
+            profit: { gt: 0 },
+        });
+        const loss = parseTradeQuery({ result: 'loss' });
+        if ('error' in loss) throw new Error(loss.error);
+        expect(tradeWhere(loss)).toEqual({ status: 'CLOSED', profit: { lt: 0 } });
+        expect(tradeWhere({ limit: 50, offset: 0 })).toEqual({});
+    });
+
+    test('rejects bad dates, reversed ranges and unknown results', () => {
+        expect(parseTradeQuery({ from: 'yesterday' })).toHaveProperty('error');
+        expect(parseTradeQuery({ to: '2026-13-45' })).toHaveProperty('error');
+        expect(parseTradeQuery({ from: '2026-12-08', to: '2026-12-01' })).toHaveProperty('error');
+        expect(parseTradeQuery({ result: 'even' })).toHaveProperty('error');
+        expect(parseTradeQuery({ status: 'open', result: 'win' })).toHaveProperty('error');
     });
 
     test('symbol is upper-cased', () => {

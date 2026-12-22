@@ -16,6 +16,11 @@ import { BacktestJobQueue, parseBacktestRequest } from '../services/backtestJobs
 export interface ListQuery {
     status?: 'OPEN' | 'CLOSED';
     symbol?: string;
+    /** Close time, inclusive. */
+    from?: Date;
+    /** Close time, exclusive. */
+    to?: Date;
+    result?: 'win' | 'loss';
     limit: number;
     offset: number;
 }
@@ -85,16 +90,48 @@ function clampInt(raw: unknown, fallback: number, min: number, max: number): num
     return Math.min(max, Math.max(min, n));
 }
 
-/** Parses ?status=open|closed&symbol=X&limit=N&offset=N. Returns an error string for a bad status. */
+/** An ISO date (UTC midnight) or date-time. Undefined when absent, null when it is not one. */
+function parseIsoDate(value: unknown): Date | null | undefined {
+    if (value === undefined || value === '') return undefined;
+    const raw = String(value);
+    if (!/^\d{4}-\d{2}-\d{2}(T.*)?$/.test(raw)) return null;
+    const date = new Date(raw);
+    return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** Prisma filter for the trade list. Date and result filters only match trades that have closed. */
+export function tradeWhere(q: ListQuery) {
+    return {
+        ...(q.status ? { status: q.status } : {}),
+        ...(q.symbol ? { symbol: q.symbol } : {}),
+        ...(q.from || q.to ? { exitTime: { ...(q.from ? { gte: q.from } : {}), ...(q.to ? { lt: q.to } : {}) } } : {}),
+        ...(q.result ? { status: 'CLOSED', profit: q.result === 'win' ? { gt: 0 } : { lt: 0 } } : {}),
+    };
+}
+
+/**
+ * Parses ?status=open|closed&symbol=X&from=ISO&to=ISO&result=win|loss&limit=N&offset=N.
+ * Returns an error string for a bad status, date or result.
+ */
 export function parseTradeQuery(query: Record<string, unknown>): ListQuery | { error: string } {
     const rawStatus = query.status === undefined ? '' : String(query.status).trim().toLowerCase();
     if (rawStatus !== '' && rawStatus !== 'open' && rawStatus !== 'closed') {
         return { error: 'status must be open or closed' };
     }
     const symbol = query.symbol === undefined ? undefined : String(query.symbol).trim().toUpperCase() || undefined;
+    const from = parseIsoDate(query.from);
+    const to = parseIsoDate(query.to);
+    if (from === null || to === null) return { error: 'from and to must be ISO dates, for example 2026-12-01' };
+    if (from && to && from >= to) return { error: 'from must be before to' };
+    const result = query.result === undefined ? '' : String(query.result).trim().toLowerCase();
+    if (result !== '' && result !== 'win' && result !== 'loss') return { error: 'result must be win or loss' };
+    if (result !== '' && rawStatus === 'open') return { error: 'result only applies to closed trades' };
     return {
         status: rawStatus === '' ? undefined : (rawStatus.toUpperCase() as 'OPEN' | 'CLOSED'),
         symbol,
+        ...(from ? { from } : {}),
+        ...(to ? { to } : {}),
+        ...(result ? { result: result as 'win' | 'loss' } : {}),
         limit: clampInt(query.limit, DEFAULT_TRADE_LIMIT, 1, MAX_TRADE_LIMIT),
         offset: clampInt(query.offset, 0, 0, Number.MAX_SAFE_INTEGER),
     };
@@ -355,10 +392,7 @@ export function createApiRouter(): Router {
         }
         try {
             const rows = await getPrisma().trade.findMany({
-                where: {
-                    ...(parsed.status ? { status: parsed.status } : {}),
-                    ...(parsed.symbol ? { symbol: parsed.symbol } : {}),
-                },
+                where: tradeWhere(parsed),
                 orderBy: { entryTime: 'desc' },
                 skip: parsed.offset,
                 take: parsed.limit,

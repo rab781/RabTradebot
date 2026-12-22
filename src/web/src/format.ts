@@ -75,6 +75,65 @@ export function toCsv(header: string[], rows: unknown[][]): string {
     return [header, ...rows].map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
 }
 
+export interface MonthlyOutcome {
+    month: string; // YYYY-MM, UTC
+    wins: number;
+    losses: number;
+    breakeven: number;
+}
+
+/**
+ * Counts winning, losing and breakeven trades per UTC month from a cumulative profit
+ * curve that starts at zero (each point is one closed trade). Months between the first
+ * and the last trade are kept with zero counts, so the time axis has no jumps.
+ */
+export function monthlyOutcomes(curve: EquityPoint[]): MonthlyOutcome[] {
+    const byMonth = new Map<string, MonthlyOutcome>();
+    let previous = 0;
+    for (const p of curve) {
+        const key = p.time.slice(0, 7);
+        const m = byMonth.get(key) ?? { month: key, wins: 0, losses: 0, breakeven: 0 };
+        const profit = p.equity - previous;
+        previous = p.equity;
+        // Balances are floating point sums: a zero-profit trade can leave dust.
+        if (Math.abs(profit) < 1e-9) m.breakeven++;
+        else if (profit > 0) m.wins++;
+        else m.losses++;
+        byMonth.set(key, m);
+    }
+    const keys = [...byMonth.keys()].sort();
+    if (!keys.length) return [];
+    const result: MonthlyOutcome[] = [];
+    let [year, month] = keys[0].split('-').map(Number);
+    for (;;) {
+        const key = `${year}-${String(month).padStart(2, '0')}`;
+        result.push(byMonth.get(key) ?? { month: key, wins: 0, losses: 0, breakeven: 0 });
+        if (key >= keys[keys.length - 1]) return result;
+        if (++month > 12) {
+            month = 1;
+            year++;
+        }
+    }
+}
+
+/** Sorted copy: numbers by value, text alphabetically, missing values last in both directions. */
+export function sortBy<T>(rows: T[], value: (row: T) => string | number | null, descending: boolean): T[] {
+    return [...rows].sort((a, b) => {
+        const x = value(a);
+        const y = value(b);
+        if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
+        const order = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y));
+        return descending ? -order : order;
+    });
+}
+
+/** Local midnight of a <input type="date"> value plus `addDays`, as ISO, matching the local times in the tables. */
+export function localDayIso(value: string, addDays = 0): string | null {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!m) return null;
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + addDays).toISOString();
+}
+
 export interface MonthlyGrid {
     years: Array<{ year: string; months: Array<number | null>; total: number }>;
     /** Largest absolute month, for scaling the cell colours. */

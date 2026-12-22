@@ -18,13 +18,13 @@
 | 5 | Strategy Optimization | ✅ Done | +8 pts | 100% |
 | 6 | Production Infrastructure | ✅ Done | +3 pts | 100% |
 | 7 | Multi-Agent LLM Intelligence | ⏳ Pending | +10 pts | 0% |
-| 8 | Web Dashboard (Kinetic Observatory) | 🔄 In Progress | +10 pts | 75% (21/28) |
+| 8 | Web Dashboard (Kinetic Observatory) | 🔄 In Progress | +10 pts | 82% (23/28) |
 | 9 | Analysis Pipeline Hardening | 🔄 In Progress | +5 pts | 83% (15/18) |
 | 10 | News Intelligence Upgrade | 🔄 In Progress | +5 pts | 61% (11/18) |
 
 **Scorecard Saat Ini: 97 / 100** ✅ (Fase 0 + Fase 1 + Fase 2 + Fase 3 + Fase 4 + Fase 5 + Fase 6 complete; Fase 8, 9, 10 sebagian; Fase 7 belum dimulai)
 
-> **Progress per 2026-12-20:** persentase Fase 8–10 dihitung dari jumlah checklist `[x]` per fase. Fase 7 menunggu `CHUTES_API_KEY`.
+> **Progress per 2026-12-22:** persentase Fase 8–10 dihitung dari jumlah checklist `[x]` per fase. Fase 7 menunggu `CHUTES_API_KEY`.
 
 > **Note:** Fase 7 menambah dimensi baru sistem (LLM-based multi-agent reasoning). Total target nilai naik dari 100 → ~110/100 (bonus tier).
 > **Note:** Fase 8 menambah Web Dashboard berbasis Stitch design system ("Kinetic Observatory"). Target akhir: **120/100** (ultra bonus tier).
@@ -892,7 +892,7 @@
 
 > **Reference:** Stitch Screen ID `cbb47c5408fd43ada3df476b8e7ed0a4`
 
-- [ ] **[F8-21]** Buat `src/web/src/pages/backtesting.ts` _(🟡 Sebagian 2026-12-20: halaman Backtest berisi form Run (symbol + hari; timeframe dan parameter mengikuti strategi live) dan tabel hasil dengan filter strategi. 2026-12-21: equity curve untuk backtest yang dijalankan dari halaman ini (`src/web/src/chart.ts`). Distribusi trade dan equity curve untuk hasil tersimpan belum)_
+- [x] **[F8-21]** Buat `src/web/src/pages/backtesting.ts` _(Selesai dengan perubahan 2026-12-22: halaman Backtest berisi form Run (symbol + hari; timeframe dan parameter mengikuti strategi live) dan tabel hasil dengan filter strategi. 2026-12-21: equity curve untuk backtest yang dijalankan dari halaman ini (`src/web/src/chart.ts`). 2026-12-22: distribusi untung/rugi/BE per bulan dan tabel yang bisa diurutkan. Equity curve untuk hasil tersimpan tidak ada)_
   - **Widget: Backtest Config Form** — input: symbol, timeframe, start/end date, strategy params
   - **Widget: Results Comparison Table** — semua backtest results dari DB, sortable
   - **Widget: Equity Curve Chart** — TradingView lightweight chart dari `equityCurve[]` data
@@ -907,13 +907,13 @@
 
 > **Reference:** Stitch Screen ID `da41b9f28d074bb58d10aa0e5edf49e5`
 
-- [ ] **[F8-23]** Buat `src/web/src/pages/portfolio.ts` _(🟡 Sebagian 2026-12-20: equity curve SVG (tanpa overlay BTC), PF, win rate, drawdown, riwayat trade dengan filter symbol. 2026-12-21: Sortino per trade, Calmar (minimal 30 hari riwayat), heatmap return bulanan dalam USDT. Overlay BTC dan filter tanggal/profit belum)_
+- [ ] **[F8-23]** Buat `src/web/src/pages/portfolio.ts` _(🟡 Sebagian 2026-12-20: equity curve SVG (tanpa overlay BTC), PF, win rate, drawdown, riwayat trade dengan filter symbol. 2026-12-21: Sortino per trade, Calmar (minimal 30 hari riwayat), heatmap return bulanan dalam USDT. 2026-12-22: filter tanggal tutup dan untung/rugi (`GET /api/trades?from=&to=&result=`). Overlay BTC belum: butuh modal awal akun supaya bisa dibandingkan)_
   - **Widget: Equity Curve** — chart performa sepanjang waktu, overlay dengan benchmark BTC
   - **Widget: Performance Stats** — Sharpe ratio, Sortino, Max Drawdown, Calmar ratio
   - **Widget: Trade History Table** — semua closed trades, filterable by symbol/date/profit
   - **Widget: Monthly Returns Heatmap** — tabel bulan × tahun dengan warna green/red
 
-- [ ] **[F8-24]** Implementasi export data _(🟡 Sebagian 2026-12-20: Export CSV selesai (aman dari formula spreadsheet). Export PDF belum)_
+- [x] **[F8-24]** Implementasi export data _(Selesai 2026-12-22: Export CSV (aman dari formula spreadsheet) dan Export PDF lewat dialog print browser)_
   - **[Export CSV]** — download trade history sebagai CSV
   - **[Export PDF]** — print-friendly performance report (browser print API)
 

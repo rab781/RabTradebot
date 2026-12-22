@@ -1,4 +1,4 @@
-import { display, equityPath, formatDuration, formatMoney, formatPct, monthlyGrid, normalizeSymbol, toCsv, toneOf } from '../src/web/src/format';
+import { display, equityPath, formatDuration, formatMoney, formatPct, localDayIso, monthlyGrid, monthlyOutcomes, normalizeSymbol, sortBy, toCsv, toneOf } from '../src/web/src/format';
 
 describe('web dashboard formatting', () => {
     it('shows missing values as an em dash', () => {
@@ -47,6 +47,32 @@ describe('web dashboard formatting', () => {
         expect(path.points).toBe('0.0,25.0 50.0,0.0 100.0,50.0');
         expect(path.zeroY).toBe(25);
         expect(equityPath([], 100, 50).points).toBe('');
+    });
+
+    it('counts wins, losses and breakeven per month, keeping empty months', () => {
+        const months = monthlyOutcomes([
+            { time: '2025-11-03T00:00:00.000Z', equity: 10 },
+            { time: '2025-11-20T00:00:00.000Z', equity: 4 },
+            { time: '2026-01-05T00:00:00.000Z', equity: 4 + 1e-13 },
+            { time: '2026-01-06T00:00:00.000Z', equity: 9 },
+        ]);
+        expect(months).toEqual([
+            { month: '2025-11', wins: 1, losses: 1, breakeven: 0 },
+            { month: '2025-12', wins: 0, losses: 0, breakeven: 0 },
+            { month: '2026-01', wins: 1, losses: 0, breakeven: 1 },
+        ]);
+        expect(monthlyOutcomes([])).toEqual([]);
+    });
+
+    it('sorts numbers by value and keeps missing values last', () => {
+        const rows = [{ v: 9 }, { v: null }, { v: 10 }, { v: -1 }];
+        expect(sortBy(rows, (r) => r.v, true).map((r) => r.v)).toEqual([10, 9, -1, null]);
+        expect(sortBy(rows, (r) => r.v, false).map((r) => r.v)).toEqual([-1, 9, 10, null]);
+    });
+
+    it('turns a picked day into local midnight', () => {
+        expect(localDayIso('2026-12-31', 1)).toBe(new Date(2027, 0, 1).toISOString());
+        expect(localDayIso('')).toBeNull();
     });
 
     it('lays monthly returns out by year, newest first, with gaps as null', () => {
