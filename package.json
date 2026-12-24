@@ -16,6 +16,8 @@
     "pm2:status": "npx pm2 status",
     "pm2:save": "npx pm2 save",
     "pm2:bootstrap": "bash scripts/pm2-startup-wrapper.sh",
+    "autostart:install": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-windows-autostart.ps1",
+    "autostart:remove": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-windows-autostart.ps1 -Remove",
     "deploy": "git pull && npm run build && pm2 restart rabtradebot",
     "clean": "rimraf dist",
     "clean:js": "node scripts/cleanup-js.js",

@@ -75,6 +75,15 @@ npm run pm2:status
 npm run pm2:logs
 ```
 
+### Auto Start On Windows
+
+```powershell
+npm run autostart:install   # create the logon task (no admin rights needed)
+npm run autostart:remove    # delete it
+```
+
+The task starts the bot when you sign in to Windows, not before. It leaves a running bot alone and writes to `logs/autostart.log`. A live trading session does not resume by itself: send `/livetrade start <symbol> confirm` again after a restart.
+
 ### Auto Start On Reboot (systemd)
 
 ```bash
