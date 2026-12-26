@@ -23,6 +23,7 @@
     "clean:js": "node scripts/cleanup-js.js",
     "rebuild": "npm run clean && npm run build",
     "train:ml": "node dist/ml/trainGruCli.js",
+    "research:pilot": "node dist/research/pilot.js",
     "test-chutes": "ts-node scripts/test-chutes.ts",
     "test-chutes-api": "ts-node scripts/test-chutes-api.ts",
     "test-order-service": "ts-node scripts/test-order-service.ts",

@@ -18,6 +18,9 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 # Trained ML models (made on each computer by /trainmodel)
 /models/
 
+# Downloaded candles for the Fase 11 experiments
+/data/cache/
+
 # Runtime data
 pids
 *.pid

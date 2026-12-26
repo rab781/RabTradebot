@@ -55,6 +55,8 @@ Kolom "Dibaca" menunjukkan sejauh mana isinya sudah diperiksa.
 
 ## Uji awal dengan data kita
 
+Bisa diulang dengan `npm run build`, lalu `npm run research:pilot`. Unduhan pertama sekitar 30 detik.
+
 Data Binance spot per jam, Januari 2018 - 25 Desember 2026, enam koin: BTC, ETH, BNB, XRP, ADA, SOL. Aturan diambil dari
 paper dan tidak disetel. Keenam koin dipilih hari ini, jadi hasil uji tren cenderung terlalu bagus (koin mati tidak ikut).
 
@@ -87,9 +89,9 @@ Portofolio rata enam koin, biaya 0,15% per transaksi, April 2025 - 25 Desember 2
 
 - Strategi live melindungi dari sebagian besar penurunan, tetapi tidak menghasilkan untung pada periode ini.
 - Rugi terbesar turun hampir seluruhnya karena posisinya lebih kecil. Mengikuti volatilitas hanya menambah sedikit, dan
-  selisih Sharpe-nya belum signifikan (rentang 95%: -0,10 sampai 0,53).
+  selisih Sharpe-nya belum signifikan (rentang 95%: -0,13 sampai 0,56).
 - Target volatilitas di uji ini memakai volatilitas 90 hari terakhir, belum ramalan HAR.
-- Gabungan Donchian belum terbukti lebih baik dari strategi live (rentang 95%: -0,62 sampai 0,99).
+- Gabungan Donchian belum terbukti lebih baik dari strategi live (rentang 95%: -0,61 sampai 1,05).
 
 ### 3. Model GRU lama
 

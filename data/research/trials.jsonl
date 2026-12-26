@@ -1,0 +1,4 @@
+{"family":"trend","name":"live 4h","period":"2025-04-01..2026-12-26","days":634,"dailySharpe":-0.003732076069519066,"config":{"coins":6,"cost":0.0015,"targetVolatility":null},"recordedAt":"2026-12-26T17:19:22.063Z"}
+{"family":"trend","name":"live 4h + volatility target","period":"2025-04-01..2026-12-26","days":634,"dailySharpe":0.009257308804787673,"config":{"coins":6,"cost":0.0015,"targetVolatility":0.25},"recordedAt":"2026-12-26T17:19:22.063Z"}
+{"family":"trend","name":"Donchian ensemble","period":"2025-04-01..2026-12-26","days":634,"dailySharpe":-0.00442840771809128,"config":{"coins":6,"cost":0.0015,"targetVolatility":null},"recordedAt":"2026-12-26T17:19:22.063Z"}
+{"family":"trend","name":"Donchian ensemble + volatility target","period":"2025-04-01..2026-12-26","days":634,"dailySharpe":0.0034069809061494467,"config":{"coins":6,"cost":0.0015,"targetVolatility":0.25},"recordedAt":"2026-12-26T17:19:22.063Z"}

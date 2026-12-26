@@ -21,7 +21,7 @@
 | 8 | Web Dashboard (Kinetic Observatory) | 🔄 In Progress | +10 pts | 89% (25/28) |
 | 9 | Analysis Pipeline Hardening | ✅ Done | +5 pts | 100% (18/18) |
 | 10 | News Intelligence Upgrade | 🔄 In Progress | +5 pts | 72% (13/18) |
-| 11 | Prediksi Berbasis Bukti (pengganti model GRU) | 🔄 In Progress | — | 10% (1/10) |
+| 11 | Prediksi Berbasis Bukti (pengganti model GRU) | 🔄 In Progress | — | 20% (2/10) |
 
 **Scorecard Saat Ini: 97 / 100** ✅ (Fase 0 + Fase 1 + Fase 2 + Fase 3 + Fase 4 + Fase 5 + Fase 6 complete; Fase 8, 9, 10 sebagian; Fase 7 belum dimulai)
 
@@ -1359,8 +1359,11 @@ Alpha Vantage failed, trying Binance...                              ← provide
 ### 11.1 Fondasi
 
 - [x] **[F11-1]** Sembunyikan fitur ML lama dari menu dan `/help` Telegram, tulis hasil riset — _Selesai 2026-12-26. Perintahnya tetap ada kalau diketik._
-- [ ] **[F11-2]** Alat uji bersama: walk-forward, pembanding, biaya, block bootstrap, Deflated Sharpe, catatan percobaan
-  - Selesai jika angka uji awal di dokumen riset bisa diulang dengan alat ini
+- [x] **[F11-2]** Alat uji bersama: walk-forward, pembanding, biaya, block bootstrap, Deflated Sharpe, catatan percobaan — _Selesai 2026-12-27: `src/research/`, dijalankan dengan `npm run build` lalu `npm run research:pilot`. Angka uji awal terulang persis, kecuali rentang 95% yang bergeser sedikit karena pengacakannya berbeda._
+  - Setiap percobaan tercatat di `data/research/trials.jsonl`, dan `assertCausal` menolak sinyal yang mengintip masa depan
+  - Kedua varian tren belum lulus 11.0: Deflated Sharpe 0,013 dan 0,009 setelah 79 percobaan
+  - Makin sedikit percobaan dan makin panjang data ujinya, makin mungkin lulus. Karena itu F11-6 dibatasi paling banyak 5 varian
+  - `StrategyOptimizer.deflatedSharpeRatio` (Fase 5) salah rumus: naik kalau percobaan bertambah. Hanya dipakai test, jangan dipakai untuk keputusan
 
 ### 11.2 Volatilitas (bukti terkuat)
 
@@ -1374,6 +1377,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
 - [ ] **[F11-5]** Dataset banyak koin termasuk yang sudah dihapus, dari arsip publik `data.binance.vision`
   - Sudah dicek: LUNAUSDT dan FTTUSDT masih tersedia. Ticker yang dipakai ulang (LUNA lama dan baru) harus dipisah
 - [ ] **[F11-6]** Ulangi CTREND (Fieberg dkk., JFQA 2025): elastic net mingguan atas indikator teknikal, versi beli saja di spot
+  - Paling banyak 5 varian, ditulis sebelum dijalankan
   - Uji utama: Juni 2022 sampai sekarang, sesudah data paper berakhir
   - Pembanding: semua koin dengan bobot sama, dan momentum sederhana
   - **Aturan berhenti:** kalau tidak lulus 11.0, berhenti. Jangan disetel sampai terlihat bagus
