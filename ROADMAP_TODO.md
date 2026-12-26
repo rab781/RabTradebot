@@ -20,7 +20,7 @@
 | 7 | Multi-Agent LLM Intelligence | ⏳ Pending | +10 pts | 0% |
 | 8 | Web Dashboard (Kinetic Observatory) | 🔄 In Progress | +10 pts | 89% (25/28) |
 | 9 | Analysis Pipeline Hardening | ✅ Done | +5 pts | 100% (18/18) |
-| 10 | News Intelligence Upgrade | 🔄 In Progress | +5 pts | 61% (11/18) |
+| 10 | News Intelligence Upgrade | 🔄 In Progress | +5 pts | 72% (13/18) |
 
 **Scorecard Saat Ini: 97 / 100** ✅ (Fase 0 + Fase 1 + Fase 2 + Fase 3 + Fase 4 + Fase 5 + Fase 6 complete; Fase 8, 9, 10 sebagian; Fase 7 belum dimulai)
 
@@ -1143,7 +1143,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
 ### 📋 Definisi "Done" Fase 9
 
 - [x] Output log `/analyze XRPUSDT` menampilkan jumlah candles ≥ 90% dari yang diminta _(dicek live 2026-12-22: 100/100 di XRPUSDT dan BTCUSDT 4h)_
-- [ ] Chart 1d tidak lagi menghasilkan "Patterns: 0, S/R: 0" untuk symbol major (BTC, ETH, XRP)
+- [x] Chart 1d tidak lagi menghasilkan "Patterns: 0, S/R: 0" untuk symbol major (BTC, ETH, XRP) _(dicek dengan harga asli 2026-12-26: BTC 0 pola/1 S/R, ETH 2/2, XRP 2/1)_
 - [ ] Tidak ada lagi "Yahoo Finance failed, trying Alpha Vantage..." ulangan > 1x per symbol
 - [ ] Setiap `[AI] [START]` selalu memiliki pasangan `[AI] [DONE]` atau `[AI] [ERROR]`
 - [x] Cache hit rate > 40% pada analisis kedua symbol yang sama dalam 5 menit _(dicek live 2026-12-22: 3 dari 3 permintaan `PublicCrypto` dari cache)_
@@ -1185,7 +1185,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
   - Header: `Authorization: bearer {access_token}`, `User-Agent: {REDDIT_USER_AGENT}`
   - Rate limit: 60 request/menit untuk authenticated → jauh lebih aman dari anonymous (10 req/menit)
 
-- [ ] **[F10-3]** Tambah subreddit baru yang relevan ke `COIN_SUBREDDITS` — _Sebagian: LINK, UNI, ATOM, NEAR ditambah. Fallback `algotrading` dan pencarian di r/CryptoCurrency belum._
+- [x] **[F10-3]** Tambah subreddit baru yang relevan ke `COIN_SUBREDDITS` — _Selesai 2026-12-26: `algotrading` ditambah, dan setiap coin dicari dengan namanya di subreddit umum. Hasil dari Reddit belum terlihat karena butuh kredensial (F10-1)._
   - File: `src/services/newsAnalyzer.ts`
   - Tambah: `LINK: 'Chainlink'`, `UNI: 'Uniswap'`, `ATOM: 'cosmosnetwork'`, `NEAR: 'NEARProtocol'`
   - Tambah universal fallback subreddits: `'algotrading'` (komunitas trading aktif)
@@ -1209,7 +1209,7 @@ Alpha Vantage failed, trying Binance...                              ← provide
   - Pastikan `CRYPTOPANIC_API_KEY` terdokumentasi di `.env.example` dengan link signup
   - Signup free tier: `https://cryptopanic.com/api/` — 50 posts/hari gratis
 
-- [ ] **[F10-6]** Tambah sumber RSS baru yang lebih spesifik crypto — _Sebagian: BitcoinMagazine, TheDefiant, AMBCrypto ditambah dan dicek merespons. Blockworks tidak mengembalikan item. Filter tanpa kata "bitcoin" belum._
+- [x] **[F10-6]** Tambah sumber RSS baru yang lebih spesifik crypto — _Selesai 2026-12-26: TheBlock, CryptoPotato, UToday ditambah; CryptoSlate dilepas (403 untuk bot); Blockworks tetap tanpa item. Berita yang hanya soal Bitcoin tidak lagi masuk ke altcoin, nama coin dicocokkan per kata, dan berita coin itu sendiri didahulukan._
   - File: `src/services/newsAnalyzer.ts` → `RSS_SOURCES` array
   - Tambahkan:
     ```
@@ -1330,11 +1330,11 @@ Alpha Vantage failed, trying Binance...                              ← provide
 ### 📋 Definisi "Done" Fase 10
 
 - [ ] `[SCRAPE] [DONE] reddit=X` menampilkan X > 0 untuk semua symbol major
-- [ ] Fear & Greed Index muncul di output `/analyze` dan diperbarui setiap request
-- [ ] RSS berhasil fetch dari minimal 6 sumber (saat ini 4)
-- [ ] Deduplication berjalan: tidak ada artikel yang sama muncul dari 2 sumber berbeda
-- [ ] `/news XRPUSDT` berfungsi dan selesai dalam < 5 detik
-- [ ] Setidaknya 1 historical sentiment record tersimpan per analisis di DB
+- [x] Fear & Greed Index muncul di output `/analyze` dan diperbarui setiap request _(dicek dengan data asli 2026-12-26)_
+- [x] RSS berhasil fetch dari minimal 6 sumber _(dicek 2026-12-26: 8 dari 9; CoinDesk membatasi permintaan, 429)_
+- [x] Deduplication berjalan: tidak ada artikel yang sama muncul dari 2 sumber berbeda _(dicek 2026-12-26 untuk BTC, ETH, XRP: 0 duplikat dari 25 artikel)_
+- [x] `/news XRPUSDT` berfungsi dan selesai dalam < 5 detik _(pengumpulan dan analisis 1,5 detik, dicek 2026-12-26; waktu kirim Telegram tidak ikut diukur)_
+- [x] Setidaknya 1 historical sentiment record tersimpan per analisis di DB _(dicek 2026-12-26 pada salinan database)_
 
 ---
 

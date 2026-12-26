@@ -19,7 +19,7 @@ const TEMPLATE = `
       </div>
       <svg id="newsGauge" class="gauge" viewBox="0 0 100 100" role="img" aria-label="No sentiment score"></svg>
       <dl id="newsList"></dl>
-      <p class="muted card-note">Share of positive minus negative articles, weighted by source: -1 is all negative, +1 is all positive. News is collected by /news and /analyze in Telegram and by the live entry check.</p>
+      <p class="muted card-note">Share of positive minus negative articles, weighted by source: -1 is all negative, +1 is all positive. News is collected when you send /news or /analyze in Telegram.</p>
     </article>
     <article class="card">
       <div class="title-row"><h2>ML model</h2><span id="mlBadge" class="badge neutral">—</span></div>

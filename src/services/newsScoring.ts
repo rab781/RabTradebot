@@ -85,6 +85,43 @@ export function scoreText(text: string, lexicon: CryptoLexicon = CRYPTO_LEXICON)
     return score;
 }
 
+// ─── Relevance to a coin (F10-6) ──────────────────────────────────────────────
+
+/** Names that identify a coin in any case. Its ticker counts only in capitals: "near" and "link" are also plain words. */
+const COIN_NAMES: Record<string, string[]> = {
+    BTC: ['bitcoin'],
+    ETH: ['ethereum', 'ether'],
+    SOL: ['solana'],
+    BNB: ['binance coin', 'bnb chain'],
+    XRP: ['ripple'],
+    DOGE: ['dogecoin'],
+    ADA: ['cardano'],
+    DOT: ['polkadot'],
+    MATIC: ['polygon'],
+    AVAX: ['avalanche'],
+    LINK: ['chainlink'],
+    UNI: ['uniswap'],
+    ATOM: ['cosmos'],
+    NEAR: ['near protocol'],
+};
+
+export function mentionsCoin(text: string, coin: string): boolean {
+    const ticker = coin.toUpperCase();
+    if (!/^[A-Z0-9]+$/.test(ticker)) return false;
+    if (new RegExp(`\\b${ticker}\\b`).test(text)) return true;
+    return (COIN_NAMES[ticker] ?? []).some((name) => new RegExp(`\\b${name}\\b`, 'i').test(text));
+}
+
+/**
+ * 'coin' when the text is about this coin, 'market' for general crypto news, null when it
+ * does not belong. For an altcoin, news about Bitcoin alone does not belong.
+ */
+export function newsRelevance(text: string, coin: string): 'coin' | 'market' | null {
+    if (mentionsCoin(text, coin)) return 'coin';
+    if (mentionsCoin(text, 'BTC')) return null;
+    return /crypto|blockchain/i.test(text) ? 'market' : null;
+}
+
 // ─── Source authority (F10-12) ────────────────────────────────────────────────
 
 const AUTHORITY: Array<[string, number]> = [

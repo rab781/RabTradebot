@@ -6,6 +6,8 @@ import { logger } from '../utils/logger';
 import {
     scoreText,
     authorityWeight,
+    mentionsCoin,
+    newsRelevance,
     dedupeArticles,
     redditWeight,
     buildFearGreed,
@@ -91,12 +93,15 @@ export const AI_TIMEOUT_MS = 30_000;
 const RSS_SOURCES = [
     { url: 'https://cointelegraph.com/rss',                    name: 'CoinTelegraph' },
     { url: 'https://decrypt.co/feed',                          name: 'Decrypt'       },
-    { url: 'https://cryptoslate.com/feed/',                    name: 'CryptoSlate'   },
     { url: 'https://www.coindesk.com/arc/outboundfeeds/rss/',  name: 'CoinDesk'      },
     // F10-6: crypto-specific feeds (checked: respond 200 with items).
     { url: 'https://bitcoinmagazine.com/.rss/full/',           name: 'BitcoinMagazine' },
     { url: 'https://thedefiant.io/feed',                       name: 'TheDefiant'    },
     { url: 'https://ambcrypto.com/feed/',                      name: 'AMBCrypto'     },
+    // Checked 2026-12-26. CryptoSlate answers bots with 403 and Blockworks has no items, so neither is listed.
+    { url: 'https://www.theblock.co/rss.xml',                  name: 'TheBlock'      },
+    { url: 'https://cryptopotato.com/feed/',                   name: 'CryptoPotato'  },
+    { url: 'https://u.today/rss',                              name: 'UToday'        },
 ];
 
 // Per-coin subreddit mapping (F10-3: LINK, UNI, ATOM, NEAR added)
@@ -116,6 +121,9 @@ const COIN_SUBREDDITS: Record<string, string> = {
     ATOM: 'cosmosnetwork',
     NEAR: 'NEARProtocol',
 };
+
+/** Searched by coin name for every coin, so a coin without its own subreddit still gets results (F10-3). */
+const GENERAL_SUBREDDITS = ['CryptoCurrency', 'CryptoMarkets', 'algotrading'];
 
 // ─── Class ────────────────────────────────────────────────────────────────────
 
@@ -327,11 +335,15 @@ export class NewsAnalyzer {
             RSS_SOURCES.map(s => this.fetchSingleRSS(s.url, s.name, coinName))
         );
         const articles: NewsItem[] = [];
-        for (const r of settled) {
+        settled.forEach((r, i) => {
             if (r.status === 'fulfilled') articles.push(...r.value);
-        }
+            else logger.warn(`[SCRAPE] [RSS][SOURCE] ${RSS_SOURCES[i].name} failed message=${r.reason?.message ?? r.reason}`);
+        });
+        // F10-6: news about the coin itself comes before general market news, so the cut below keeps it.
+        const own = new Set(articles.filter(a => mentionsCoin(`${a.title} ${a.summary}`, coinName)));
         return articles
-            .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime())
+            .sort((a, b) =>
+                Number(own.has(b)) - Number(own.has(a)) || b.publishedAt.getTime() - a.publishedAt.getTime())
             .slice(0, 25);
     }
 
@@ -343,7 +355,6 @@ export class NewsAnalyzer {
 
         const $ = cheerio.load(response.data, { xmlMode: true });
         const articles: NewsItem[] = [];
-        const coinLower = coinName.toLowerCase();
 
         $('item').each((_, el) => {
             const title = $(el).find('title').first().text().trim();
@@ -356,9 +367,7 @@ export class NewsAnalyzer {
             const rawDesc   = $(el).find('description').first().text();
             const summary   = rawDesc.replace(/<[^>]*>/g, '').trim().slice(0, 300);
 
-            const text = (title + ' ' + summary).toLowerCase();
-            // Include if coin-specific OR general crypto content
-            if (text.includes(coinLower) || text.includes('crypto') || text.includes('bitcoin') || text.includes('blockchain')) {
+            if (newsRelevance(`${title} ${summary}`, coinName)) {
                 articles.push({
                     title,
                     url: link,
@@ -376,8 +385,8 @@ export class NewsAnalyzer {
         const coinUpper = coinName.toUpperCase();
         const specificSub = COIN_SUBREDDITS[coinUpper];
         const subreddits = specificSub
-            ? [specificSub, 'CryptoCurrency', 'CryptoMarkets']
-            : ['CryptoCurrency', 'CryptoMarkets'];
+            ? [specificSub, ...GENERAL_SUBREDDITS]
+            : GENERAL_SUBREDDITS;
 
         const settled = await Promise.allSettled(
             subreddits.map(sub => this.fetchSubreddit(sub, coinName))
