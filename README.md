@@ -59,6 +59,10 @@ Configure the bot by editing the `.env` file.
 
 > **Note**: The bot automatically falls back to the public Binance API if private credentials are not provided.
 
+## Run On A Remote Linux Computer
+
+`scripts/lab/lab.ps1` moves the bot to another computer over Tailscale and SSH, and manages it from there. See [scripts/lab/README.md](scripts/lab/README.md) (Indonesian).
+
 ## Run With PM2 (Persistent)
 
 This project includes PM2 scripts and a bootstrap wrapper so startup does not depend on a hardcoded nvm Node version path.
