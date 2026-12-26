@@ -304,6 +304,8 @@ function parseJsonOrNull(raw: string | null): unknown {
 
 /** Live trading status for the dashboard. The bot registers the provider at startup. */
 export interface LiveStatusView {
+    /** Bot username for t.me links; null until Telegram is connected. */
+    telegramBot: string | null;
     strategy: { name: string; timeframe: string; exitPolicy: string };
     session: { active: boolean; symbol: string | null; startedAt: string | null };
     halt: { reason: string; detail?: string; at: string; until: string | null } | null;

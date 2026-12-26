@@ -18,7 +18,7 @@
 | 5 | Strategy Optimization | ✅ Done | +8 pts | 100% |
 | 6 | Production Infrastructure | ✅ Done | +3 pts | 100% |
 | 7 | Multi-Agent LLM Intelligence | ⏳ Pending | +10 pts | 0% |
-| 8 | Web Dashboard (Kinetic Observatory) | 🔄 In Progress | +10 pts | 86% (24/28) |
+| 8 | Web Dashboard (Kinetic Observatory) | 🔄 In Progress | +10 pts | 89% (25/28) |
 | 9 | Analysis Pipeline Hardening | ✅ Done | +5 pts | 100% (18/18) |
 | 10 | News Intelligence Upgrade | 🔄 In Progress | +5 pts | 61% (11/18) |
 
@@ -869,7 +869,7 @@
   - Gunakan library `lightweight-charts` (TradingView's library, open source)
   - Update chart secara real-time dari WebSocket data
 
-- [ ] **[F8-18]** Implementasi "Quick Action" buttons _(🟡 Sebagian 2026-12-22: Set Alert selesai (`src/web/src/alerts.ts`, disimpan di browser, hanya dicek selama tab dashboard terbuka). Close Position belum: bot belum punya perintah untuk menutup satu posisi, hanya `/livetrade kill`)_
+- [x] **[F8-18]** Implementasi "Quick Action" buttons _(Selesai 2026-12-26: Set Alert di browser; Close Position membuka bot lewat `t.me/<bot>?start=close_SYMBOL`, lalu dikonfirmasi di Telegram. Perintah yang sama: `/livetrade close [symbol]`. Belum pernah menutup posisi sungguhan di testnet)_
   - **[Close Position]** — kirim request ke bot via Telegram deep link
   - **[Set Alert]** — simpan price alert ke localStorage, notify via browser notification API
 

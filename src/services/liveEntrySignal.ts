@@ -202,6 +202,13 @@ export class LiveEntrySignalService {
         this.enteredCandles.set(`${strategy.name}|${symbol.toUpperCase()}`, candleTime);
     }
 
+    /** After a manual close: the candle that is the latest one now may not open the position again. */
+    skipCurrentCandle(strategy: IStrategy, symbol: string): void {
+        const frameMs = timeframeToMs(strategy.timeframe);
+        const now = (this.deps.now ?? Date.now)();
+        this.markEntered(strategy, symbol, Math.floor(now / frameMs) * frameMs - frameMs);
+    }
+
     /** SignalResult for RealTradingEngine: price, SL and TP come from the engine. */
     static toSignalResult(decision: LiveEntryDecision): SignalResult {
         return {

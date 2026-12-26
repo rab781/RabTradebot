@@ -43,7 +43,7 @@ const TEMPLATE = `
     <div class="title-row"><h2>Open positions</h2><span id="openCount" class="badge neutral">0</span></div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Entry</th><th>Price</th><th>48 hours</th><th>Unrealized P&amp;L</th><th>Stop</th><th>Target</th><th>Opened</th></tr></thead>
+        <thead><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Entry</th><th>Price</th><th>48 hours</th><th>Unrealized P&amp;L</th><th>Stop</th><th>Target</th><th>Opened</th><th>Action</th></tr></thead>
         <tbody id="positionsBody"></tbody>
       </table>
     </div>
@@ -87,6 +87,9 @@ export function createPage(): Page {
     let positions: PositionView[] = [];
     const livePrices = new Map<string, number>();
     const candles = new Map<string, { closes: number[]; at: number }>();
+    let telegramBot: string | null = null;
+    /** Trades whose rows are on the page now, in order. */
+    let renderedRows = '';
     let socketState: 'connecting' | 'live' | 'offline' = 'offline';
 
     function renderPriceSource(): void {
@@ -96,12 +99,29 @@ export function createPage(): Page {
     }
     const offs: Array<() => void> = [];
 
+    /** Opens the bot with a confirm question; the page itself never places an order. */
+    function closeLink(p: PositionView): HTMLElement {
+        if (!telegramBot || !/^\w{5,32}$/.test(telegramBot)) {
+            const text = document.createElement('span');
+            text.textContent = 'Send /livetrade close';
+            return text;
+        }
+        const link = document.createElement('a');
+        link.className = 'button-link';
+        link.href = `https://t.me/${telegramBot}?start=close_${encodeURIComponent(p.symbol)}`;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = 'Close in Telegram';
+        link.setAttribute('aria-label', `Close ${p.symbol} in Telegram`);
+        return link;
+    }
+
     function renderPositions(): void {
-        const body = byId('positionsBody');
-        clear(body);
+        const table = byId('positionsBody');
+        const body = document.createElement('tbody');
         setText(byId('openCount'), String(positions.length));
         if (!positions.length) {
-            addEmptyRow(body, 10, 'No open live positions.');
+            addEmptyRow(body, 11, 'No open live positions.');
         }
         let total = 0;
         let known = true;
@@ -121,11 +141,25 @@ export function createPage(): Page {
                 formatNumber(p.stopLoss),
                 p.takeProfit ? formatNumber(p.takeProfit) : 'Strategy exit',
                 formatTime(p.entryTime),
+                '',
             ]);
             const closes = candles.get(p.symbol)?.closes ?? [];
             const chart = priceSparkline(p.symbol, price === null ? closes : [...closes, price], p.entryPrice);
             if (chart && closes.length) body.lastElementChild!.children[5].replaceChildren(chart);
+            body.lastElementChild!.lastElementChild!.replaceChildren(closeLink(p));
         }
+        // Prices arrive every second. Keep the Close cell in place when the rows are the
+        // same, or a click or keyboard focus on it would be lost.
+        const rows = `${telegramBot}|${positions.map((p) => p.id).join()}`;
+        if (positions.length && rows === renderedRows && table.children.length === body.children.length) {
+            [...body.children].forEach((row, i) => {
+                const current = table.children[i];
+                [...row.children].slice(0, -1).forEach((cell, c) => current.children[c].replaceWith(cell));
+            });
+        } else {
+            table.replaceChildren(...body.children);
+        }
+        renderedRows = rows;
         const pnlNode = byId('mPnl');
         const value = positions.length === 0 ? 0 : known ? total : null;
         pnlNode.textContent = formatMoney(value, true);
@@ -331,6 +365,7 @@ export function createPage(): Page {
                 getJson<LiveStatusView>('/api/live/status'),
                 getJson<TradeView[]>('/api/trades?status=closed&limit=10'),
             ]);
+            telegramBot = live.telegramBot ?? null;
             renderPortfolio(portfolio);
             renderLive(live);
             renderRecent(recent);

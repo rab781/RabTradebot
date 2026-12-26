@@ -12,7 +12,8 @@
   margin-bottom: 14px;
 }
 
-.page-nav a {
+.page-nav a,
+.button-link {
   display: inline-flex;
   align-items: center;
   min-height: 38px;
@@ -24,7 +25,8 @@
   text-decoration: none;
 }
 
-.page-nav a:hover {
+.page-nav a:hover,
+.button-link:hover {
   border-color: var(--muted);
 }
 
@@ -35,6 +37,7 @@
 }
 
 .page-nav a:focus-visible,
+.button-link:focus-visible,
 button:focus-visible,
 select:focus-visible,
 input:focus-visible {
@@ -44,6 +47,10 @@ input:focus-visible {
 
 .page-nav-secondary {
   margin-left: auto;
+}
+
+.button-link {
+  white-space: nowrap;
 }
 
 /* Signed numbers in metric cards and tables. */

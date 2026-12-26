@@ -145,6 +145,7 @@ export interface PerformanceView {
 }
 
 export interface LiveStatusView {
+    telegramBot: string | null;
     strategy: { name: string; timeframe: string; exitPolicy: string };
     session: { active: boolean; symbol: string | null; startedAt: string | null };
     halt: { reason: string; detail?: string; at: string; until: string | null } | null;

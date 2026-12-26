@@ -51,6 +51,7 @@ import { ImageChartService } from './services/imageChartService';
 import { ChutesService } from './services/chutesService';
 import { AI_TIMING_SOURCE } from './services/databaseService';
 import { svcLine } from './utils/serviceLog';
+import { closePosition, formatCloseRequest, formatCloseResult, parseCloseStart } from './services/closePosition';
 import { formatInterruptedSession, LiveSessionMemory } from './services/liveSessionMemory';
 
 // Database Service
@@ -527,6 +528,7 @@ setLiveStatusProvider(async (telegramUserId) => {
   const criteria = strategyQualification.getCriteria();
   const cached = activeLive ? strategyQualification.getCached(liveStrategy, activeLive.symbol) : null;
   return {
+    telegramBot: bot.botInfo?.username ?? null,
     strategy: { name: liveStrategy.name, timeframe: liveStrategy.timeframe, exitPolicy: describeExitPolicy(liveStrategy) },
     session: {
       active: Boolean(activeLive),
@@ -803,6 +805,70 @@ bot.action(/^cat:(.+)$/, async (ctx) => {
     `${labels[category] || category} — Coin: ${symbol}\nPilih aksi:`,
     buildCategoryMenuInline(symbol, category),
   );
+});
+
+/** F8-18: shows the open position(s) with a confirm button. Sends no order itself. */
+async function askClosePosition(ctx: any, userDbId: number, symbol?: string): Promise<void> {
+  const trades = await db.getOpenLiveTrades(userDbId, symbol);
+  if (trades.length === 0) {
+    await ctx.reply(`ℹ️ Tidak ada posisi live yang terbuka${symbol ? ` untuk ${symbol}` : ''}.`);
+    return;
+  }
+  for (const trade of trades) {
+    const price = await binanceOrderService.getCurrentPrice(trade.symbol).catch(() => null);
+    await ctx.reply(
+      formatCloseRequest(trade, price),
+      Markup.inlineKeyboard([
+        [Markup.button.callback(`🔴 Ya, tutup ${trade.symbol}`, `close:${trade.id}`)],
+        [Markup.button.callback('Batal', 'closecancel')],
+      ]),
+    );
+  }
+}
+
+const isAdminChat = (ctx: any): boolean =>
+  Boolean(process.env.ADMIN_CHAT_ID) && String(ctx.chat?.id ?? '') === process.env.ADMIN_CHAT_ID;
+
+bot.action('closecancel', async (ctx) => {
+  await ctx.answerCbQuery();
+  await ctx.editMessageText('Dibatalkan. Posisi tetap terbuka.');
+});
+
+bot.action(/^close:([\w-]+)$/, async (ctx) => {
+  if (!isAdminChat(ctx)) {
+    await ctx.answerCbQuery('❌ Unauthorized. Aksi ini khusus admin.', { show_alert: true });
+    return;
+  }
+  const user = await ensureUserFromCallback(ctx);
+  if (!user) {
+    await ctx.answerCbQuery('❌ Session error');
+    return;
+  }
+  // Order the sell even when Telegram is slow: neither of these calls may stop it.
+  await ctx.answerCbQuery('Mengirim order jual...').catch(() => undefined);
+  await ctx.editMessageReplyMarkup(undefined).catch(() => undefined);
+  try {
+    const result = await closePosition(
+      {
+        getOpenLiveTrades: (id, symbol) => db.getOpenLiveTrades(id, symbol),
+        getTradeById: (id) => db.getTradeById(id),
+        executeExit: async (id, reason) => {
+          // Before the sell, so a signal check running meanwhile cannot buy straight back.
+          const trade = await db.getTradeById(id);
+          if (trade) liveEntrySignal.skipCurrentCandle(liveStrategy, trade.symbol);
+          return realTradingEngine.executeExit(id, reason);
+        },
+      },
+      user.id,
+      ctx.match[1],
+    );
+    await ctx.reply(formatCloseResult(result, Boolean(getUserSession(ctx.from.id).liveTrading?.active)));
+  } catch (error) {
+    logger.error({ err: error }, 'manual close error:');
+    await ctx.reply(
+      `❌ Gagal menutup posisi: ${(error as Error).message}\n\nCek /liveportfolio sebelum mencoba lagi dengan /livetrade close.`,
+    );
+  }
 });
 
 bot.action('coin:prompt', async (ctx) => {
@@ -1287,6 +1353,18 @@ bot.command('start', async (ctx) => {
   // Ensure user exists in database
   await ensureUser(ctx);
 
+  // F8-18: the dashboard's Close link opens the bot with "/start close_SYMBOL".
+  const closeSymbol = parseCloseStart(ctx.message.text);
+  if (closeSymbol) {
+    if (!isAdminChat(ctx)) {
+      await ctx.reply('❌ Unauthorized. Command ini khusus admin.');
+      return;
+    }
+    const closingUser = await ensureUser(ctx);
+    if (closingUser) await askClosePosition(ctx, closingUser.id, closeSymbol);
+    return;
+  }
+
   const username = ctx.message.from.username || ctx.message.from.first_name || 'Unknown';
   const userId = ctx.message.from.id;
   withLogContext({ service: 'enhancedBot', userId }).info({ username }, 'New user started bot');
@@ -1314,6 +1392,7 @@ This bot now includes powerful freqtrade-inspired features:
 /papertrade [symbol] - Start paper trading
 /livetrade start [symbol] confirm - Start live trading (real funds)
 /livetrade stop - Stop live trading
+/livetrade close [symbol] - Close one live position (asks first)
 /livetrade kill - Kill switch: stop, close all live positions
 /livetrade resume - Lift a halt and reset risk baselines
 /livetrade status - Show risk limits and halt state
@@ -1385,6 +1464,7 @@ bot.command('help', (ctx) => {
 /papertrade [symbol] - Start paper trading simulation
 /livetrade start [symbol] confirm - Start live trading (real funds)
 /livetrade stop - Stop live trading
+/livetrade close [symbol] - Close one live position (asks first)
 /livetrade kill - Kill switch: stop, close all live positions
 /livetrade resume - Lift a halt and reset risk baselines
 /livetrade status - Show risk limits and halt state
@@ -3939,9 +4019,9 @@ bot.command('livetrade', async (ctx) => {
   const action = (args[0] || '').toLowerCase();
   const session = getUserSession(ctx.message.from.id);
 
-  if (!action || !['start', 'stop', 'kill', 'resume', 'status'].includes(action)) {
+  if (!action || !['start', 'stop', 'close', 'kill', 'resume', 'status'].includes(action)) {
     return ctx.reply(
-      'Usage:\n/livetrade start <symbol> confirm\n/livetrade stop\n/livetrade kill\n/livetrade resume\n/livetrade status\n\nContoh: /livetrade start BTCUSDT confirm'
+      'Usage:\n/livetrade start <symbol> confirm\n/livetrade stop\n/livetrade close <symbol>\n/livetrade kill\n/livetrade resume\n/livetrade status\n\nContoh: /livetrade start BTCUSDT confirm'
     );
   }
 
@@ -4011,6 +4091,13 @@ bot.command('livetrade', async (ctx) => {
 
   if (!binanceOrderService.isConfigured()) {
     return ctx.reply('❌ Live trading butuh BINANCE_API_KEY dan BINANCE_API_SECRET.');
+  }
+
+  if (action === 'close') {
+    const closingUser = await ensureUser(ctx);
+    if (!closingUser) return ctx.reply('❌ Gagal menyiapkan user session.');
+    await askClosePosition(ctx, closingUser.id, args[1]?.toUpperCase());
+    return;
   }
 
   if (action === 'stop') {

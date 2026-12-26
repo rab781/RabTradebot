@@ -88,6 +88,7 @@ describe('GET /api/live/status', () => {
     it('passes the token user id to the provider and returns its view', async () => {
         const seen: string[] = [];
         const view: LiveStatusView = {
+            telegramBot: 'example_bot',
             strategy: { name: 'TrendBreakoutStrategy', timeframe: '4h', exitPolicy: 'SL 10%' },
             session: { active: true, symbol: 'BTCUSDT', startedAt: '2026-12-20T00:00:00.000Z' },
             halt: null,
