@@ -93,7 +93,7 @@ export class HealthMonitor {
       binanceRestTimeoutMs: 5000,
       wsDisconnectWindow: 10 * 60 * 1000, // 10 minutes
       wsDisconnectThreshold: 3,
-      modelAccuracyMin: 0.5, // 50%
+      modelAccuracyMin: 1 / 3, // a random pick among up, down and flat
       drawdownThresholdPct: 10,
       minAccountBalance: 50, // USDT
       apiHealthTimeout: 8000,
@@ -371,7 +371,13 @@ export class HealthMonitor {
       }
 
       // Get recent accuracy from model metrics
-      const recentAccuracy = this.mlModel.getRecentAccuracy?.() ?? 0.5;
+      const measured = this.mlModel.getRecentAccuracy?.();
+      if (measured === null) {
+        this.setComponentStatus(component, 'ok', 'Model accuracy: not enough checked predictions yet');
+        return;
+      }
+      const recentAccuracy = measured ?? 0.5;
+      const alreadyReported = this.components.get(component)?.status === 'degraded';
 
       if (recentAccuracy >= this.thresholds.modelAccuracyMin) {
         this.setComponentStatus(component, 'ok', `Model accuracy: ${(recentAccuracy * 100).toFixed(1)}%`, {
@@ -382,7 +388,7 @@ export class HealthMonitor {
           accuracy: recentAccuracy,
           threshold: this.thresholds.modelAccuracyMin,
         });
-        await this.alert(
+        if (!alreadyReported) await this.alert(
           `⚠️ Model Accuracy Alert: Accuracy dropped to ${(recentAccuracy * 100).toFixed(1)}% (threshold: ${(this.thresholds.modelAccuracyMin * 100).toFixed(0)}%)`
         );
       }

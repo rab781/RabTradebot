@@ -6,6 +6,10 @@
 import { db } from './databaseService';
 import { PublicCryptoService } from './publicCryptoService';
 import { logger } from '../utils/logger';
+import { DOWN_THRESHOLD, UP_THRESHOLD } from '../ml/simpleGRUModel';
+
+const HOUR_MS = 3_600_000;
+const MAX_HOURS_BACK = 990;
 
 export class PredictionVerificationService {
     private publicCrypto: PublicCryptoService;
@@ -92,30 +96,29 @@ export class PredictionVerificationService {
      */
     private async verifyPrediction(prediction: any) {
         try {
-            // Get current price for the symbol
+            // Judge every prediction on the one candle it was about: the hour in which it was made.
+            // Checking the price at the time of the check would depend on when the bot happened to run.
+            const now = Date.now();
+            const target = Math.floor(new Date(prediction.predictionTime).getTime() / HOUR_MS) * HOUR_MS;
+            const hoursBack = Math.ceil((now - target) / HOUR_MS);
+            if (hoursBack > MAX_HOURS_BACK) {
+                logger.warn(`Prediction ${prediction.id} is too old to check`);
+                return;
+            }
             const candles = await this.publicCrypto.getCandlestickData(
                 prediction.symbol,
                 '1h',
-                2
+                hoursBack <= 50 ? 50 : 1000
             );
+            const candle = candles.find((c: any[]) => Number(c[0]) === target);
+            if (!candle) throw new Error('The candle to check against is not available yet');
 
-            if (candles.length < 2) {
-                throw new Error('Insufficient data for verification');
-            }
+            const actualPrice = parseFloat(candle[4]); // close price
+            const change = (actualPrice - prediction.currentPrice) / prediction.currentPrice;
+            const actualChange = change * 100;
 
-            const latestCandle = candles[candles.length - 1];
-            const actualPrice = parseFloat(latestCandle[4]); // close price
-
-            // Calculate actual change
-            const actualChange = ((actualPrice - prediction.currentPrice) / prediction.currentPrice) * 100;
-
-            // Determine actual direction
-            let actualDirection = 'NEUTRAL';
-            if (actualChange > 0.5) {
-                actualDirection = 'UP';
-            } else if (actualChange < -0.5) {
-                actualDirection = 'DOWN';
-            }
+            // The same limits as the model's own classes, so FLAT can be a correct answer.
+            const actualDirection = change > UP_THRESHOLD ? 'UP' : change < DOWN_THRESHOLD ? 'DOWN' : 'NEUTRAL';
 
             // Update prediction with actual results
             await db.verifyPrediction(prediction.id, {
@@ -131,30 +134,6 @@ export class PredictionVerificationService {
         }
     }
 
-    /**
-     * Generate accuracy report for a model
-     */
-    async generateAccuracyReport(modelName: string = 'GRU', symbol?: string) {
-        try {
-            const stats = await db.getPredictionStats(modelName, symbol);
-            
-            logger.info(`
-📊 PREDICTION ACCURACY REPORT
-Model: ${modelName}
-${symbol ? `Symbol: ${symbol}` : 'All Symbols'}
-
-Total Predictions: ${stats.total}
-Correct: ${stats.correct}
-Accuracy: ${stats.accuracy.toFixed(2)}%
-Avg Confidence: ${(stats.avgConfidence * 100).toFixed(2)}%
-            `);
-
-            return stats;
-        } catch (error) {
-            logger.error({ err: error }, 'Failed to generate accuracy report:');
-            throw error;
-        }
-    }
 }
 
 // Export singleton instance

@@ -30,7 +30,7 @@ const TEMPLATE = `
           <tbody id="mlBody"></tbody>
         </table>
       </div>
-      <p class="muted card-note">Counts predictions made with /mlpredict, after the bot has checked them against the real price.</p>
+      <p class="muted card-note">A trained model makes one prediction every hour. Counted after the bot has checked it against the real price.</p>
     </article>
   </section>
 

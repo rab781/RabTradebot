@@ -33,8 +33,6 @@ import { getStrategyByName, liveExitPolicy, registerStrategyInstance, resolveLiv
 import { IStrategy } from './types/strategy';
 
 // ML & Advanced Analytics
-import { SimpleGRUModel } from './ml/simpleGRUModel';
-import { FeatureEngineeringService } from './services/featureEngineering';
 import { PublicCryptoService } from './services/publicCryptoService';
 import { BinanceService } from './services/binanceService';
 import { binanceOrderService } from './services/binanceOrderService';
@@ -65,6 +63,8 @@ import { db } from './services/databaseService';
 
 // Prediction Verifier
 import { predictionVerifier } from './services/predictionVerifier';
+import { MlPredictor, trainInBackground, trainingSymbol } from './services/mlPredictor';
+import { formatForecast, formatModelTest, formatStats } from './services/mlReport';
 import { healthMonitor } from './services/healthMonitor';
 import { rateLimiter } from './services/rateLimiter';
 import { logger, withLogContext } from './utils/logger';
@@ -116,13 +116,11 @@ registerStrategyInstance(openClawStrategy);
 const liveStrategy = resolveLiveStrategy();
 const publicCryptoService = new PublicCryptoService();
 
-// Initialize ML services
-const mlModel = new SimpleGRUModel();
-const featureService = new FeatureEngineeringService(false); // No DB caching for bot
-
-// ML model state
-let mlModelLoaded = false;
-const mlModelPath = './models/GRU_Production';
+const mlPredictor = new MlPredictor({
+  getCandles: (symbol, interval, limit) => publicCryptoService.getCandlestickData(symbol, interval, limit),
+  hasPredictionSince: (modelName, symbol, since) => db.hasPredictionSince(modelName, symbol, since),
+  savePrediction: (prediction) => db.savePrediction(prediction),
+});
 
 // Initialize Binance API service (health checks + authenticated account info)
 const binanceService = new BinanceService();
@@ -285,7 +283,8 @@ const COMMON_QUOTES = ['USDT', 'USDC', 'BUSD', 'FDUSD', 'BTC', 'ETH'];
 const healthRuntime = {
   usdtBalance: 0,
   peakUsdtBalance: 0,
-  modelAccuracy: 1,
+  /** Null until enough predictions have been checked. */
+  modelAccuracy: null as number | null,
 };
 
 function normalizeSymbolInput(rawInput: string): string {
@@ -992,42 +991,10 @@ async function handleInlineRun(ctx: any, action: string, symbol: string, chatId:
       break;
     }
     case 'mlpredict': {
-      const loading = await ctx.reply(`🧠 ML Predict for ${symbol}...`);
-      if (!mlModelLoaded) {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const fs = require('fs');
-        if (fs.existsSync(mlModelPath)) {
-          await mlModel.loadModel(mlModelPath);
-          mlModelLoaded = true;
-        } else {
-          try { await bot.telegram.deleteMessage(chatId, loading.message_id); } catch (_) { /* ignore */ }
-          await ctx.reply('❌ ML model not found. Train first with /trainmodel');
-          break;
-        }
-      }
-      const mlCandles = await publicCryptoService.getCandlestickData(symbol, '1h', 200);
-      if (mlCandles.length < 100) {
-        try { await bot.telegram.deleteMessage(chatId, loading.message_id); } catch (_) { /* ignore */ }
-        await ctx.reply('❌ Insufficient data'); break;
-      }
-      const mlOhlcv: OHLCVCandle[] = mlCandles.map((c: any) => ({
-        timestamp: c[0], open: parseFloat(c[1]), high: parseFloat(c[2]),
-        low: parseFloat(c[3]), close: parseFloat(c[4]), volume: parseFloat(c[5]), date: new Date(c[0]),
-      }));
-      const features = featureService.extractFeatures(mlOhlcv, symbol);
-      if (features.length < 20) {
-        try { await bot.telegram.deleteMessage(chatId, loading.message_id); } catch (_) { /* ignore */ }
-        await ctx.reply('❌ Insufficient features'); break;
-      }
-      const prediction = await mlModel.predict(features);
-      const currentPrice = mlOhlcv[mlOhlcv.length - 1].close;
-      const direction = prediction.direction > 0 ? 'UP 📈' : 'DOWN 📉';
-      const mlEmoji = prediction.confidence > 0.4 ? (prediction.direction > 0 ? '🟢' : '🔴') : prediction.confidence > 0.2 ? '🟡' : '⚪';
-      const rec = prediction.confidence > 0.4 ? (prediction.direction > 0 ? 'BUY' : 'SELL') : prediction.confidence > 0.2 ? 'WATCH' : 'HOLD';
+      const loading = await ctx.reply(`🧠 ML forecast for ${symbol}...`);
+      const text = await mlForecastMessage(symbol, dbUserId);
       try { await bot.telegram.deleteMessage(chatId, loading.message_id); } catch (_) { /* ignore */ }
-      await ctx.reply(
-        `🧠 ML PREDICT — ${symbol}\n\n${mlEmoji} ${rec} | ${direction}\nConfidence: ${(prediction.confidence * 100).toFixed(1)}%\nExpected: ${prediction.priceChange > 0 ? '+' : ''}${prediction.priceChange.toFixed(2)}%\nPrice: $${currentPrice.toLocaleString()}`,
-      );
+      await ctx.reply(text);
       break;
     }
     case 'chart': {
@@ -1179,31 +1146,7 @@ async function handleInlineRun(ctx: any, action: string, symbol: string, chatId:
     }
     case 'mlstatus':
     case 'mlstats': {
-      // F4-20: ML stats dengan Fase 4 WFV info (F4-3)
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const fsM = require('fs');
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const pathM = require('path');
-      const hyperPath = pathM.join(process.cwd(), 'models', 'training_hyperparams.json');
-      const statusLine = mlModelLoaded ? '\u2705 Model dimuat (Fase 4)' : '\u26a0\ufe0f Belum dimuat';
-      let hyperMsg = '';
-      if (fsM.existsSync(hyperPath)) {
-        try {
-          const hp = JSON.parse(fsM.readFileSync(hyperPath, 'utf-8'));
-          const wfvLine = hp.wfv
-            ? '\n\n\ud83d\udcc8 WFV: ' + hp.wfv.windowCount + ' windows | Mean: ' + (hp.wfv.meanAccuracy * 100).toFixed(1) + '%'
-            : '';
-          hyperMsg = '\n\ud83d\udcca Training: ' + new Date(hp.trainedAt).toLocaleString() +
-            '\nArsitektur: GRU(64)\u2192GRU(32)\u2192Dense(3,softmax)' +
-            '\nTest Acc: ' + (hp.testAccuracy * 100).toFixed(1) + '% | Epoch: ' + hp.actualEpochs + wfvLine;
-        } catch { hyperMsg = '\n(Error membaca training record)'; }
-      } else {
-        hyperMsg = '\n\ud83d\udca1 Belum ada training record. Jalankan /trainmodel';
-      }
-      await ctx.reply(
-        '\ud83e\udde0 ML STATUS\n\n' + statusLine + hyperMsg +
-        '\n\nCommands:\n\u2022 /mlpredict ' + symbol + ' \u2014 Prediksi AI\n\u2022 /trainmodel ' + symbol + ' 1h \u2014 Latih ulang',
-      );
+      await ctx.reply(await mlStatusMessage(symbol));
       break;
     }
     case 'liveportfolio': {
@@ -1467,11 +1410,11 @@ bot.command('help', (ctx) => {
    • Market regime detection
    • Multi-indicator confluence
    • Smart entry/exit signals
-/mlpredict [symbol] - LSTM price prediction
+/mlpredict [symbol] - ML forecast for the next hour
    • AI-powered forecast
    • Confidence scoring
-/trainmodel [symbol] [days] - Train ML model
-   Example: /trainmodel BTCUSDT 180
+/trainmodel [symbol] [days] - Train ML model (30-365 days)
+   Example: /trainmodel BTCUSDT 60
 /mlstatus - Check ML model status
 
 🔹 🐦 NEWS & SOCIAL MEDIA:
@@ -2753,308 +2696,86 @@ ${enterLong === 1 ? '✅ Consider LONG entry\n📈 Bullish momentum detected' : 
   return;
 });
 
+async function mlForecastMessage(symbol: string, userId: number): Promise<string> {
+  const forecast = await mlPredictor.forecast(symbol);
+  if (!forecast) return `❌ No model has been trained for ${symbol} yet. Train one with /trainmodel ${symbol}`;
+  try {
+    await mlPredictor.record(forecast, userId);
+  } catch (error) {
+    logger.error({ err: error }, 'Failed to save prediction:');
+  }
+  return formatForecast(forecast);
+}
+
+async function mlStatusMessage(symbol: string): Promise<string> {
+  const meta = await mlPredictor.meta(symbol);
+  const stats = await db.getPredictionStats('GRU', symbol);
+  const training = trainingSymbol();
+  return `🧠 ML MODEL - ${symbol}
+
+${meta
+    ? `✅ Trained ${meta.trainedAt.slice(0, 10)} on ${meta.samples} hours\n${formatModelTest(meta)}`
+    : `⚠️ Not trained yet. Train it with /trainmodel ${symbol}`}${training ? `\n\n⏳ Training ${training} now` : ''}
+
+📊 REAL PREDICTIONS
+${formatStats(stats)}
+
+ℹ️ A trained model makes one forecast every hour. It is checked against the real price when the hour is over. Live trading does not use it.
+
+/mlpredict ${symbol} - Forecast for this hour
+/trainmodel ${symbol} - Train again`;
+}
+
 // ML Predict command
 bot.command('mlpredict', async (ctx) => {
   const symbol = ctx.message.text.split(' ')[1]?.toUpperCase() || 'BTCUSDT';
-
   try {
-    // Load model if not loaded
-    if (!mlModelLoaded) {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const fs = require('fs');
-      if (fs.existsSync(mlModelPath)) {
-        const loadingMsg = await ctx.reply('🧠 Loading ML model...');
-        await mlModel.loadModel(mlModelPath);
-        mlModelLoaded = true;
-        try {
-          await ctx.telegram.deleteMessage(ctx.chat!.id, loadingMsg.message_id);
-        } catch (e) {
-          /* ignore */
-        }
-      } else {
-        return ctx.reply(`❌ ML model not found. Train a model first with /trainmodel`);
-      }
-    }
-
-    const loadingMsg = await ctx.reply(`🧠 Generating ML prediction for ${symbol}...`);
-
-    // Download data (with caching)
-    const candles = await publicCryptoService.getCandlestickData(symbol, '1h', 200);
-
-    // Cache data to database
-    try {
-      const cacheData = candles.map((c: any) => ({
-        symbol,
-        timeframe: '1h',
-        timestamp: c[0],
-        open: parseFloat(c[1]),
-        high: parseFloat(c[2]),
-        low: parseFloat(c[3]),
-        close: parseFloat(c[4]),
-        volume: parseFloat(c[5]),
-      }));
-      await db.cacheHistoricalData(cacheData.slice(-100)); // Cache last 100 candles
-    } catch (cacheError) {
-      logger.error({ err: cacheError }, 'Failed to cache data:');
-    }
-
-    if (candles.length < 100) {
-      return ctx.reply('❌ Insufficient data for prediction');
-    }
-
-    // Convert to OHLCV format
-    const ohlcvCandles: OHLCVCandle[] = candles.map((c: any) => ({
-      timestamp: c[0],
-      open: parseFloat(c[1]),
-      high: parseFloat(c[2]),
-      low: parseFloat(c[3]),
-      close: parseFloat(c[4]),
-      volume: parseFloat(c[5]),
-      date: new Date(c[0]),
-    }));
-
-    // Extract features
-    const features = featureService.extractFeatures(ohlcvCandles, symbol);
-
-    if (features.length < 20) {
-      return ctx.reply('❌ Insufficient features for prediction (need at least 20)');
-    }
-
-    // Get prediction using last 20 feature sets
-    const prediction = await mlModel.predict(features);
-
-    const currentPrice = ohlcvCandles[ohlcvCandles.length - 1].close;
-    const direction = prediction.direction > 0 ? 'UP' : 'DOWN';
-    const changePrefix = prediction.priceChange > 0 ? '+' : '';
-    const confidencePercent = (prediction.confidence * 100).toFixed(1);
-
-    // Save prediction to database for accuracy tracking
-    try {
-      const user = await ensureUser(ctx);
-      if (user) {
-        await db.savePrediction({
-          userId: user.id,
-          symbol,
-          predictedDirection: direction,
-          confidence: prediction.confidence,
-          predictedChange: prediction.priceChange,
-          currentPrice,
-          modelName: 'GRU',
-          modelVersion: '1.0.0',
-        });
-      }
-    } catch (dbError) {
-      logger.error({ err: dbError }, 'Failed to save prediction:');
-    }
-
-    let emoji = '⚪';
-    let recommendation = 'HOLD';
-    let signalStrength = 'WEAK';
-
-    // GRU model is conservative, use lower thresholds
-    if (prediction.confidence > 0.4) {
-      signalStrength = 'STRONG';
-      if (prediction.direction > 0) {
-        emoji = '🟢';
-        recommendation = 'BUY';
-      } else {
-        emoji = '🔴';
-        recommendation = 'SELL';
-      }
-    } else if (prediction.confidence > 0.2) {
-      signalStrength = 'MODERATE';
-      if (prediction.direction > 0) {
-        emoji = '🟡';
-        recommendation = 'WATCH (Bullish)';
-      } else {
-        emoji = '🟠';
-        recommendation = 'WATCH (Bearish)';
-      }
-    }
-
-    const message = `
-🧠 ML PRICE PREDICTION - ${symbol}
-
-${emoji} PREDICTION: ${recommendation}
-Direction: ${direction}
-Confidence: ${confidencePercent}%
-
-💰 CURRENT PRICE: $${currentPrice.toLocaleString()}
-
-📈 FORECAST:
-Expected Movement: ${changePrefix}${prediction.priceChange.toFixed(2)}%
-Signal Strength: ${signalStrength}
-
-🎯 TRADING SUGGESTION:
-${prediction.confidence > 0.4 ? `✅ ${recommendation} position recommended` : prediction.confidence > 0.2 ? `⚠️ ${recommendation} - Monitor closely` : '⏸️ Low confidence - wait for better setup'}
-
-⚙️ Model: GRU (3.7K parameters, fast & stable)
-📊 Features: 60 technical indicators
-📈 Accuracy: ~52% (better than random)
-⏰ Last Update: ${new Date().toLocaleTimeString()}
-
-💡 TIP: Combine with /openclaw for best results!
-        `;
-
-    try {
-      await ctx.telegram.deleteMessage(ctx.chat!.id, loadingMsg.message_id);
-    } catch (e) {
-      /* ignore */
-    }
-
-    ctx.reply(message);
+    const user = await ensureUser(ctx);
+    if (!user) return;
+    await ctx.reply(await mlForecastMessage(symbol, user.id));
   } catch (error) {
     logger.error({ err: error }, 'ML Predict error:');
-    ctx.reply(`❌ Error: ${(error as Error).message}`);
+    await ctx.reply(`❌ Error: ${(error as Error).message}`);
   }
-
-  return;
 });
 
 // Train ML Model command
 bot.command('trainmodel', async (ctx) => {
-  const args = ctx.message.text.split(' ');
+  if (!isAdminChat(ctx)) return ctx.reply('❌ Unauthorized. Aksi ini khusus admin.');
+  const args = ctx.message.text.split(/\s+/);
   const symbol = args[1]?.toUpperCase() || 'BTCUSDT';
-  const epochs = parseInt(args[2]) || 15;
-
-  if (epochs < 5 || epochs > 50) {
-    return ctx.reply('❌ Epochs must be between 5 and 50');
+  const days = args[2] === undefined ? 60 : Number(args[2]);
+  if (!/^[A-Z0-9]{2,20}$/.test(symbol)) return ctx.reply('❌ Invalid symbol. Example: /trainmodel BTCUSDT 60');
+  if (!Number.isInteger(days) || days < 30 || days > 365) {
+    return ctx.reply('❌ Days must be a whole number between 30 and 365. Example: /trainmodel BTCUSDT 60');
   }
+  if (trainingSymbol()) return ctx.reply(`⏳ Training for ${trainingSymbol()} is still running. Wait for its result.`);
 
   try {
-    const loadingMsg = await ctx.reply(
-      `🧠 Training GRU model for ${symbol}...\n⏱️ This will take ~15-30 seconds...`
+    await ctx.reply(
+      `🧠 Training on ${days} days of ${symbol}.\nThis can take 10 minutes or more. The bot keeps working and will send the result here.`,
     );
-
-    // Download training data
-    const candles = await publicCryptoService.getCandlestickData(symbol, '1h', 300);
-
-    if (candles.length < 200) {
-      return ctx.reply(`❌ Insufficient data (${candles.length} candles). Need at least 200.`);
-    }
-
-    // Convert to OHLCV format
-    const ohlcvCandles: OHLCVCandle[] = candles.map((c: any) => ({
-      timestamp: c[0],
-      open: parseFloat(c[1]),
-      high: parseFloat(c[2]),
-      low: parseFloat(c[3]),
-      close: parseFloat(c[4]),
-      volume: parseFloat(c[5]),
-      date: new Date(c[0]),
-    }));
-
-    // Extract features
-    const features = featureService.extractFeatures(ohlcvCandles, symbol);
-
-    if (features.length < 100) {
-      return ctx.reply('❌ Insufficient features extracted');
-    }
-
-    // Prepare targets
-    const targets = features.map((_, i) => {
-      const idx = i + 200;
-      if (idx >= ohlcvCandles.length - 1) return 0;
-      const change =
-        ((ohlcvCandles[idx + 1].close - ohlcvCandles[idx].close) / ohlcvCandles[idx].close) * 100;
-      return Math.max(-1, Math.min(1, change * 50));
-    });
-
-    // Use last 100 samples for stability
-    const trainFeatures = features.slice(-100);
-    const trainTargets = targets.slice(-100);
-
-    // Build and train
-    mlModel.buildModel();
-    const trainStart = Date.now();
-    await mlModel.quickTrain(trainFeatures, trainTargets, epochs);
-    const trainTime = ((Date.now() - trainStart) / 1000).toFixed(1);
-
-    mlModelLoaded = true;
-
-    const message = `
-✅ ML MODEL TRAINING COMPLETE!
-
-📊 TRAINING SUMMARY:
-Symbol: ${symbol}
-Training Samples: ${trainFeatures.length}
-Epochs: ${epochs}
-Training Time: ${trainTime}s
-
-🧠 MODEL SPECS:
-Architecture: Single-layer GRU
-Parameters: 3,713 (ultra-lightweight)
-Input Features: 60
-Sequence Length: 20
-
-🎯 READY TO USE:
-• /mlpredict ${symbol} - Get price predictions
-• /openclaw ${symbol} - Compare with strategy
-
-⏰ Completed: ${new Date().toLocaleTimeString()}
-
-💡 TIP: Model is conservative (low confidence) but 52%+ accurate
-        `;
-
-    try {
-      await ctx.telegram.deleteMessage(ctx.chat!.id, loadingMsg.message_id);
-    } catch (e) {
-      /* ignore */
-    }
-
-    ctx.reply(message);
+    await trainInBackground(symbol, days);
+    const meta = await mlPredictor.meta(symbol);
+    if (!meta) throw new Error('The trained model was not saved');
+    await ctx.reply(
+      `✅ Model for ${symbol} trained and saved\n\n${formatModelTest(meta)}\n\nIt now makes one forecast every hour. See /mlstats ${symbol} for how they turn out.`,
+    );
   } catch (error) {
     logger.error({ err: error }, 'Train model error:');
-    ctx.reply(`❌ Training failed: ${(error as Error).message}`);
+    await ctx.reply(`❌ Training failed: ${(error as Error).message}`);
   }
-
   return;
 });
 
 // ML Status command
 bot.command('mlstatus', async (ctx) => {
-  const message = `
-🧠 ML MODEL STATUS
-
-📊 Model State: ${mlModelLoaded ? '✅ Loaded & Ready' : '⚠️ Not loaded (will build on first use)'}
-
-🏗️ ARCHITECTURE:
-Type: GRU (Gated Recurrent Unit)
-Layers: Single-layer GRU(16) + Dense
-Parameters: 3,713 (ultra-lightweight)
-Input: 60 features × 20 timesteps
-Output: Price direction + confidence
-
-📈 PERFORMANCE:
-Accuracy: ~52% (better than random 50%)
-Confidence: Conservative (typically 20-40%)
-Training Time: ~15 seconds
-Stability: ✅ Fast & reliable
-
-📊 FEATURES:
-✅ 60 technical indicators
-✅ Price direction prediction
-✅ Confidence scoring
-✅ Multi-timeframe analysis
-✅ No crashes (stable training)
-
-🎯 AVAILABLE COMMANDS:
-• /trainmodel [SYMBOL] [EPOCHS] - Train model (default: 15 epochs)
-• /mlpredict [SYMBOL] - Get AI prediction
-• /openclaw [SYMBOL] - Compare with strategy
-
-💡 TIPS:
-• Model is conservative but consistent
-• Use confidence >40% for strong signals
-• Combine with /openclaw for best results
-• Retrain weekly for fresh patterns
-
-⏰ Status checked: ${new Date().toLocaleTimeString()}
-    `;
-
-  ctx.reply(message);
-
-  return;
+  const symbol = ctx.message.text.split(' ')[1]?.toUpperCase() || 'BTCUSDT';
+  try {
+    await ctx.reply(await mlStatusMessage(symbol));
+  } catch (error) {
+    await ctx.reply(`❌ Error: ${(error as Error).message}`);
+  }
 });
 
 // Update strategies command to include OpenClaw
@@ -4541,10 +4262,7 @@ Best Trade: $${tradeStats.bestTrade?.toFixed(2) || '0.00'}
 Worst Trade: $${tradeStats.worstTrade?.toFixed(2) || '0.00'}
 
 🤖 ML PREDICTIONS:
-Total Predictions: ${predictionStats.total}
-Correct: ${predictionStats.correct}
-Accuracy: ${predictionStats.accuracy.toFixed(1)}%
-Avg Confidence: ${(predictionStats.avgConfidence * 100).toFixed(1)}%
+${formatStats(predictionStats)}
 
 🔔 ALERTS:
 Active Alerts: ${alerts.length}
@@ -4588,30 +4306,17 @@ bot.command('mlstats', async (ctx) => {
     // Get symbol-specific stats if provided
     const symbolStats = symbol ? await db.getPredictionStats(undefined, symbol) : null;
 
-    // Get GRU model stats
-    const gruStats = await db.getPredictionStats('GRU');
-
     let statsMessage = `
 🤖 ML MODEL PERFORMANCE
 
-📊 OVERALL STATS:
-Total Predictions: ${overallStats.total}
-Correct: ${overallStats.correct}
-Accuracy: ${overallStats.accuracy.toFixed(1)}%
-Avg Confidence: ${(overallStats.avgConfidence * 100).toFixed(1)}%
-
-🔬 GRU MODEL:
-Predictions: ${gruStats.total}
-Accuracy: ${gruStats.accuracy.toFixed(1)}%
-Confidence: ${(gruStats.avgConfidence * 100).toFixed(1)}%
+📊 ALL PREDICTIONS:
+${formatStats(overallStats)}
         `;
 
     if (symbolStats && symbol) {
       statsMessage += `
 📈 ${symbol} STATS:
-Predictions: ${symbolStats.total}
-Accuracy: ${symbolStats.accuracy.toFixed(1)}%
-Confidence: ${(symbolStats.avgConfidence * 100).toFixed(1)}%
+${formatStats(symbolStats)}
             `;
     }
 
@@ -4633,7 +4338,7 @@ Confidence: ${(symbolStats.avgConfidence * 100).toFixed(1)}%
 
     statsMessage += `
 \n💡 Use /mlstats [SYMBOL] for symbol-specific stats
-💡 Use /mlpredict to make new predictions
+💡 A trained model makes one prediction every hour, checked when the hour is over
         `;
 
     try {
@@ -4848,6 +4553,20 @@ startWebServer();
 // Start prediction verification service
 predictionVerifier.start();
 
+// One forecast per trained symbol and hour, so the measured accuracy does not depend on who asks when.
+const recordHourlyForecasts = async (): Promise<void> => {
+  const adminChat = Number(process.env.ADMIN_CHAT_ID);
+  if (!adminChat) return;
+  try {
+    const admin = await db.getOrCreateUser(adminChat);
+    if (admin) await mlPredictor.recordDue(admin.id);
+  } catch (error) {
+    logger.warn(`[ML] hourly forecast failed: ${(error as Error).message}`);
+  }
+};
+void recordHourlyForecasts();
+setInterval(() => void recordHourlyForecasts(), 5 * 60_000);
+
 setInterval(async () => {
   try {
     if (binanceOrderService.isConfigured()) {
@@ -4859,8 +4578,9 @@ setInterval(async () => {
     }
 
     try {
-      const acc = await predictionVerifier.generateAccuracyReport('GRU');
-      healthRuntime.modelAccuracy = Math.max(0, Math.min(1, (acc?.accuracy ?? 100) / 100));
+      const recent = await db.getPredictionStats('GRU', undefined, undefined, new Date(Date.now() - 7 * 86_400_000));
+      healthRuntime.modelAccuracy =
+        recent.accuracy === null || recent.total < 20 ? null : recent.accuracy / 100;
     } catch {
       // keep previous value if no prediction stats yet
     }

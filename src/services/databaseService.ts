@@ -3,6 +3,7 @@
  * Provides type-safe database operations for trades, users, metrics, etc.
  */
 
+import { PredictionStats, toPredictionStats } from './mlReport';
 import { PrismaClient } from '@prisma/client';
 import { PrismaLibSql } from '@prisma/adapter-libsql';
 
@@ -788,14 +789,26 @@ export class DatabaseService {
                     lt: cutoffTime
                 }
             },
+            orderBy: { predictionTime: 'desc' },
             take: 100
         });
+    }
+
+    async hasPredictionSince(modelName: string, symbol: string, since: Date): Promise<boolean> {
+        return (await this.prisma.prediction.count({
+            where: { modelName, symbol, predictionTime: { gte: since } }
+        })) > 0;
     }
 
     /**
      * Get prediction accuracy stats
      */
-    async getPredictionStats(modelName?: string, symbol?: string, userId?: number) {
+    async getPredictionStats(
+        modelName?: string,
+        symbol?: string,
+        userId?: number,
+        since?: Date
+    ): Promise<PredictionStats> {
         const where: any = {
             wasCorrect: { not: null }
         };
@@ -803,27 +816,9 @@ export class DatabaseService {
         if (modelName) where.modelName = modelName;
         if (symbol) where.symbol = symbol;
         if (userId) where.userId = userId;
+        if (since) where.predictionTime = { gte: since };
 
-        const predictions = await this.prisma.prediction.findMany({ where });
-
-        if (predictions.length === 0) {
-            return {
-                total: 0,
-                correct: 0,
-                accuracy: 0,
-                avgConfidence: 0
-            };
-        }
-
-        const correct = predictions.filter((p: any) => p.wasCorrect).length;
-        const avgConfidence = predictions.reduce((sum: number, p: any) => sum + p.confidence, 0) / predictions.length;
-
-        return {
-            total: predictions.length,
-            correct,
-            accuracy: (correct / predictions.length) * 100,
-            avgConfidence
-        };
+        return toPredictionStats(await this.prisma.prediction.findMany({ where }));
     }
 
     // ============================================================================

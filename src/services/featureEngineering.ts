@@ -264,7 +264,12 @@ export class FeatureEngineeringService {
         opens: number[],
         volumes: number[]
     ) {
-        return {
+        // Each indicator returns no values for its own warm-up candles, so its array is shorter than
+        // the candles and its last value belongs to the last candle. Shift every array so that
+        // [arrayIndex] is the value of candle arrayIndex + MIN_CANDLES_FOR_FEATURES.
+        const align = <T>(values: T[]): T[] =>
+            values.slice(Math.max(0, values.length - (data.length - MIN_CANDLES_FOR_FEATURES)));
+        const raw = {
             rsi_7: RSI.calculate({ period: 7, values: closes }),
             rsi_14: RSI.calculate({ period: 14, values: closes }),
             rsi_21: RSI.calculate({ period: 21, values: closes }),
@@ -292,6 +297,28 @@ export class FeatureEngineeringService {
             cci: CCI.calculate({ high: highs, low: lows, close: closes, period: 20 }),
             williamsR: WilliamsR.calculate({ high: highs, low: lows, close: closes, period: 14 }),
             mfi: MFI.calculate({ high: highs, low: lows, close: closes, volume: volumes, period: 14 })
+        };
+        return {
+            rsi_7: align(raw.rsi_7),
+            rsi_14: align(raw.rsi_14),
+            rsi_21: align(raw.rsi_21),
+            macd: align(raw.macd),
+            bb: align(raw.bb),
+            ema_9: align(raw.ema_9),
+            ema_21: align(raw.ema_21),
+            ema_50: align(raw.ema_50),
+            sma_20: align(raw.sma_20),
+            sma_50: align(raw.sma_50),
+            sma_200: align(raw.sma_200),
+            atr: align(raw.atr),
+            adx: align(raw.adx),
+            stoch: align(raw.stoch),
+            obv: align(raw.obv),
+            roc_10: align(raw.roc_10),
+            roc_20: align(raw.roc_20),
+            cci: align(raw.cci),
+            williamsR: align(raw.williamsR),
+            mfi: align(raw.mfi)
         };
     }
 

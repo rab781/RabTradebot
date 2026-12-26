@@ -13,6 +13,8 @@
  * - [F4-12] PlattScaler untuk confidence calibration
  */
 
+import * as fs from 'fs';
+import * as path from 'path';
 import * as tf from '@tensorflow/tfjs';
 import { FeatureSet } from '../services/featureEngineering';
 import { logger } from '../utils/logger';
@@ -26,8 +28,23 @@ export const CLASS_NEUTRAL = 2;
 export const CLASS_NAMES = ['UP', 'DOWN', 'NEUTRAL'] as const;
 
 /** Threshold return untuk menentukan kelas */
-const UP_THRESHOLD = 0.003;   // +0.3%
-const DOWN_THRESHOLD = -0.003; // -0.3%
+export const UP_THRESHOLD = 0.003;   // +0.3%
+export const DOWN_THRESHOLD = -0.003; // -0.3%
+
+/**
+ * Price levels and running totals. Their size depends on the coin price or on where the data starts,
+ * so they are switched off; the same information is present as a relative feature (priceVsEMA9,
+ * bb_percentB, obvSlope, ...).
+ */
+const LEVEL_FEATURES: ReadonlySet<string> = new Set([
+    'ema_9', 'ema_21', 'ema_50', 'sma_20', 'sma_50', 'sma_200',
+    'bb_upper', 'bb_middle', 'bb_lower', 'volumeWeightedPrice', 'obv',
+]);
+
+const featureNames = (feature: FeatureSet): string[] =>
+    Object.keys(feature).filter((key) => key !== 'timestamp' && key !== 'symbol');
+
+const finite = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
 
 // ─── Types ──────────────────────────────────────────────────────────────────────
 
@@ -118,6 +135,16 @@ export class PlattScaler {
         this.trained = true;
     }
 
+    toJSON(): { a: number; b: number } | null {
+        return this.trained ? { a: this.a, b: this.b } : null;
+    }
+
+    restore(saved: { a: number; b: number } | null): void {
+        this.a = saved?.a ?? 1;
+        this.b = saved?.b ?? 0;
+        this.trained = saved !== null;
+    }
+
     /** Transform raw probability ke calibrated confidence */
     transform(rawProb: number): number {
         if (!this.trained) return rawProb;
@@ -137,6 +164,8 @@ export class SimpleGRUModel {
     private bestModelWeights: tf.Tensor[] | null = null;
     private sequenceLength = 20;
     private featureCount = 60; // updated to 68 in Sprint 3 (F4-16)
+    /** Mean and scale per feature, measured on training data only. */
+    private scaler: { mean: number[]; scale: number[] } | null = null;
 
     readonly plattScaler = new PlattScaler();
 
@@ -154,6 +183,7 @@ export class SimpleGRUModel {
             kernelInitializer: 'glorotUniform',
             recurrentInitializer: 'glorotUniform',
             dropout: 0.3,
+            implementation: 2, // same result, fewer and larger operations
         }).apply(input) as tf.SymbolicTensor;
 
         // Layer 2: GRU(32) + Dropout(0.2)
@@ -163,6 +193,7 @@ export class SimpleGRUModel {
             kernelInitializer: 'glorotUniform',
             recurrentInitializer: 'glorotUniform',
             dropout: 0.2,
+            implementation: 2,
         }).apply(gru1) as tf.SymbolicTensor;
 
         // Dense(16, relu) + Dropout(0.1)
@@ -228,6 +259,8 @@ export class SimpleGRUModel {
         const testFeatures = features.slice(valEnd);
         const testTargets = targets.slice(valEnd);
 
+        this.fitScaler(trainFeatures);
+
         // F4-9: Compute class weights
         const classWeights = this.computeClassWeights(trainTargets);
 
@@ -239,13 +272,14 @@ export class SimpleGRUModel {
 
         // F4-5: Early stopping
         let bestValLoss = Infinity;
+        let bestValAccuracy = 0;
         let bestEpoch = 0;
         let noImprovCount = 0;
 
         for (let epoch = 0; epoch < epochs; epoch++) {
             const history = await this.model!.fit(Xtrain, ytrain, {
                 epochs: 1,
-                batchSize: 32,
+                batchSize: 64,
                 validationData: [Xval, yval],
                 classWeight: classWeights,
                 verbose: 0,
@@ -265,9 +299,11 @@ export class SimpleGRUModel {
 
             if (valLoss < bestValLoss) {
                 bestValLoss = valLoss;
+                bestValAccuracy = valAcc;
                 bestEpoch = epoch + 1;
                 noImprovCount = 0;
                 // Save best weights
+                this.bestModelWeights?.forEach((w) => w.dispose());
                 this.bestModelWeights =
                     this.model!.getWeights().map((w: tf.Tensor) => w.clone());
             } else {
@@ -304,14 +340,16 @@ export class SimpleGRUModel {
         ytest.dispose();
 
         // Train Platt scaler on val set
-        const valPreds = await this.predictBatch(valFeatures);
-        const valActuals = valTargets.map((t, i) => (this.targetToClass(t) === this.targetToClass(valPreds[i] ?? 0) ? 1 : 0));
-        this.plattScaler.fit(valPreds.map(p => p), valActuals);
+        const valPreds = await this.classifyBatch(valFeatures);
+        this.plattScaler.fit(
+            valPreds.map((p) => p.probability),
+            valPreds.map((p) => (p.classIndex === this.targetToClass(valTargets[p.index]) ? 1 : 0)),
+        );
 
         return {
             testAccuracy,
             testLoss,
-            valAccuracy: 1 - (noImprovCount / patience),
+            valAccuracy: bestValAccuracy,
             valLoss: bestValLoss,
             bestEpoch,
             confusionMatrix,
@@ -322,6 +360,7 @@ export class SimpleGRUModel {
     // ── backward-compat: quickTrain still works ────────────────────────────────
     async quickTrain(features: FeatureSet[], targets: number[], epochs = 5): Promise<void> {
         if (!this.model) this.buildModel();
+        this.fitScaler(features);
         const { X, y } = this.prepareSequences(features, targets);
         await this.model!.fit(X, y, { epochs, batchSize: 16, verbose: 0 });
         X.dispose();
@@ -391,6 +430,7 @@ export class SimpleGRUModel {
             this.model?.dispose();
             this.model = null;
             this.buildModel();
+            this.fitScaler(trainFeatures);
 
             const { X, y } = this.prepareSequences(trainFeatures, trainTargets);
             await this.model!.fit(X, y, { epochs, batchSize: 16, verbose: 0 });
@@ -487,7 +527,7 @@ export class SimpleGRUModel {
 
         const preds: Array<{ conf: number; correct: boolean }> = [];
         for (let i = this.sequenceLength; i < features.length; i++) {
-            const pred = await this.predict(features.slice(i - this.sequenceLength, i));
+            const pred = await this.predict(this.window(features, i));
             const actualClass = this.targetToClass(targets[i]);
             preds.push({ conf: pred.confidence, correct: CLASS_NAMES.indexOf(pred.predictedClass) === actualClass });
         }
@@ -508,15 +548,57 @@ export class SimpleGRUModel {
 
     // ── Save / Load ───────────────────────────────────────────────────────────
 
-    async saveModel(path: string): Promise<void> {
+    /**
+     * Writes model.json and weights.bin to a folder. The pure JavaScript build of TensorFlow has no
+     * file:// support, so the files are written here. `meta` is stored with the model.
+     */
+    async saveModel(dir: string, meta: Record<string, unknown> = {}): Promise<void> {
         if (!this.model) throw new Error('No model to save.');
-        await this.model.save(path);
-        logger.info(`✅ Model saved to ${path}`);
+        let artifacts: tf.io.ModelArtifacts | undefined;
+        await this.model.save(tf.io.withSaveHandler(async (saved) => {
+            artifacts = saved;
+            return { modelArtifactsInfo: { dateSaved: new Date(), modelTopologyType: 'JSON' } };
+        }));
+        const weights = artifacts?.weightData;
+        if (!artifacts || !weights) throw new Error('The model has no weights to save.');
+
+        // Written next to the old model and swapped in, so an interrupted save leaves the old one intact.
+        const temporary = `${dir}.new`;
+        fs.rmSync(temporary, { recursive: true, force: true });
+        fs.mkdirSync(temporary, { recursive: true });
+        const parts = (Array.isArray(weights) ? weights : [weights]).map((part) => Buffer.from(part));
+        fs.writeFileSync(path.join(temporary, 'weights.bin'), Buffer.concat(parts));
+        fs.writeFileSync(path.join(temporary, 'model.json'), JSON.stringify({
+            modelTopology: artifacts.modelTopology,
+            weightSpecs: artifacts.weightSpecs,
+            featureCount: this.featureCount,
+            scaler: this.scaler,
+            platt: this.plattScaler.toJSON(),
+            meta,
+        }));
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.renameSync(temporary, dir);
+        logger.info(`✅ Model saved to ${dir}`);
     }
 
-    async loadModel(path: string): Promise<void> {
-        this.model = await tf.loadLayersModel(path + '/model.json');
-        logger.info(`✅ Model loaded from ${path}`);
+    /** Loads a model written by saveModel() and returns the `meta` stored with it. */
+    async loadModel(dir: string): Promise<Record<string, unknown>> {
+        const saved = JSON.parse(fs.readFileSync(path.join(dir, 'model.json'), 'utf8'));
+        const weights = fs.readFileSync(path.join(dir, 'weights.bin'));
+        const model = await tf.loadLayersModel(tf.io.fromMemory({
+            modelTopology: saved.modelTopology,
+            weightSpecs: saved.weightSpecs,
+            weightData: weights.buffer.slice(
+                weights.byteOffset, weights.byteOffset + weights.byteLength,
+            ) as ArrayBuffer,
+        }));
+        this.model?.dispose();
+        this.model = model;
+        this.featureCount = saved.featureCount;
+        this.scaler = saved.scaler;
+        this.plattScaler.restore(saved.platt);
+        logger.info(`✅ Model loaded from ${dir}`);
+        return saved.meta ?? {};
     }
 
     // ── F4-9: Class weights ───────────────────────────────────────────────────
@@ -554,16 +636,36 @@ export class SimpleGRUModel {
         return { UP: up, DOWN: down, NEUTRAL: neutral };
     }
 
+    /** The candles known when the outcome of candle i's successor is still open: up to and including i. */
+    private window(features: FeatureSet[], i: number): FeatureSet[] {
+        return features.slice(i - this.sequenceLength + 1, i + 1);
+    }
+
+    private fitScaler(features: FeatureSet[]): void {
+        if (features.length === 0) return;
+        const names = featureNames(features[0]);
+        const mean = names.map((name) =>
+            features.reduce((sum, f) => sum + finite((f as any)[name]), 0) / features.length);
+        const scale = names.map((name, k) => {
+            if (LEVEL_FEATURES.has(name)) return 0;
+            const variance = features.reduce(
+                (sum, f) => sum + (finite((f as any)[name]) - mean[k]) ** 2, 0) / features.length;
+            return variance > 1e-18 ? 1 / Math.sqrt(variance) : 0;
+        });
+        this.scaler = { mean, scale };
+    }
+
+    /** targets[i] is the price change of the candle after features[i]. */
     private prepareSequences(
         features: FeatureSet[],
         targets: number[],
     ): { X: tf.Tensor3D; y: tf.Tensor2D } {
+        const rows = this.featuresToArray(features);
         const sequences: number[][][] = [];
         const labels: number[][] = [];
 
         for (let i = this.sequenceLength; i < features.length; i++) {
-            const sequence = features.slice(i - this.sequenceLength, i);
-            sequences.push(this.featuresToArray(sequence));
+            sequences.push(rows.slice(i - this.sequenceLength + 1, i + 1));
             // F4-8: one-hot encode 3 classes
             const cls = this.targetToClass(targets[i]);
             const oneHot = [0, 0, 0];
@@ -581,38 +683,38 @@ export class SimpleGRUModel {
     }
 
     private featuresToArray(sequence: FeatureSet[]): number[][] {
-        return sequence.map(feat => {
-            const values: number[] = [];
-            for (const [key, value] of Object.entries(feat)) {
-                if (key !== 'timestamp' && key !== 'symbol') {
-                    let val = value as number;
-                    if (!isFinite(val) || isNaN(val)) val = 0;
-                    val = Math.max(-10, Math.min(10, val));
-                    values.push(val);
-                }
-            }
-            return values;
-        });
+        if (sequence.length === 0) return [];
+        const names = featureNames(sequence[0]);
+        const scaler = this.scaler;
+        return sequence.map((feat) => names.map((name, k) => {
+            const value = finite((feat as any)[name]);
+            const scaled = scaler ? (value - scaler.mean[k]) * scaler.scale[k] : value;
+            return Math.max(-10, Math.min(10, scaled));
+        }));
     }
 
-    private async predictBatch(features: FeatureSet[]): Promise<number[]> {
-        const confs: number[] = [];
-        for (let i = this.sequenceLength; i < features.length; i++) {
-            const pred = await this.predict(features.slice(i - this.sequenceLength, i));
-            confs.push(pred.confidence);
-        }
-        return confs;
+    /** Most likely class for every feature row that has enough history. */
+    private async classifyBatch(
+        features: FeatureSet[],
+    ): Promise<Array<{ index: number; classIndex: number; probability: number }>> {
+        if (features.length <= this.sequenceLength) return [];
+        const { X, y } = this.prepareSequences(features, features.map(() => 0));
+        const output = this.model!.predict(X, { batchSize: 256 }) as tf.Tensor;
+        const values = await output.data();
+        X.dispose();
+        y.dispose();
+        output.dispose();
+        return Array.from({ length: values.length / 3 }, (_, row) => {
+            const probabilities = Array.from(values.slice(row * 3, row * 3 + 3));
+            const probability = Math.max(...probabilities);
+            return { index: row + this.sequenceLength, classIndex: probabilities.indexOf(probability), probability };
+        });
     }
 
     private async computeConfusionMatrix(features: FeatureSet[], targets: number[]): Promise<number[][]> {
         const matrix = Array.from({ length: 3 }, () => [0, 0, 0]);
-        for (let i = this.sequenceLength; i < features.length; i++) {
-            try {
-                const pred = await this.predict(features.slice(i - this.sequenceLength, i));
-                const actual = this.targetToClass(targets[i]);
-                const predicted = CLASS_NAMES.indexOf(pred.predictedClass);
-                if (predicted >= 0) matrix[actual][predicted]++;
-            } catch { /* skip */ }
+        for (const { index, classIndex } of await this.classifyBatch(features)) {
+            matrix[this.targetToClass(targets[index])][classIndex]++;
         }
         return matrix;
     }
