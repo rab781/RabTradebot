@@ -338,7 +338,7 @@
   - Jika ada sinyal BUY/SELL → kirim notifikasi Telegram ke semua subscriber
   - Jika live trading aktif → langsung eksekusi via `realTradingEngine`
 
-- [x] **[F3-14]** Tambah command `/subscribe <symbol>` — user minta auto-alert sinyal
+- [x] **[F3-14]** Tambah command `/subscribe <symbol>` — user minta auto-alert sinyal _(2026-12-26: ditulis ulang di `src/services/signalAlerts.ts`; `startKlineSignal()` dari F3-13 tidak dipakai bot karena menilai strategi dari satu candle)_
 - [x] **[F3-15]** Tambah command `/unsubscribe <symbol>` — stop auto-alert
 
 ### 3.4 Connection Manager
@@ -1538,7 +1538,7 @@ Fase 8 (Web Dashboard) ◄─── Bisa dikerjakan PARALEL sejak Fase 3 selesai
 ### Fase 3 ✅ Done jika:
 - [x] Harga update < 1 detik di internal sistem (diverifikasi dengan logging timestamp) _(dicek 2026-12-26: keterlambatan median 0,32 detik, p95 0,33 detik; Binance mengirim ticker tiap 1 detik)_
 - [x] Auto-reconnect terbukti berfungsi saat koneksi diputus manual _(dicek 2026-12-26: soket diputus paksa, harga kembali dalam 1,8 detik. Percobaan sambung ulang tidak lagi berhenti setelah 5 kali, dan koneksi yang diam 90 detik diganti)_
-- [ ] Sinyal otomatis dikirim ke Telegram saat kline 1h close dengan kondisi entry _(dicek 2026-12-26: BELUM berfungsi. `/subscribe` hanya mendaftarkan pengguna; `startKlineSignal()` tidak pernah dipanggil bot)_
+- [ ] Sinyal otomatis dikirim ke Telegram saat candle ditutup dengan kondisi entry _(diperbaiki 2026-12-26: `/subscribe` memakai strategi live pada candle 4h, tersimpan setelah restart; diuji dengan memutar ulang 60 hari harga asli. Tersisa: melihat satu pesan sungguhan di Telegram)_
 
 ### Fase 4 ✅ Done jika:
 - [ ] Walk-forward validation menghasilkan akurasi konsisten > 55% (rata-rata semua window)

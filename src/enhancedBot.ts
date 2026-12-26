@@ -46,6 +46,7 @@ import { liveBacktestConfig } from './services/liveBacktestConfig';
 import { issueDashboardToken, dashboardUrl } from './api/auth';
 import { liveRiskGuard } from './services/liveRiskGuard';
 import { LiveEntrySignalService } from './services/liveEntrySignal';
+import { SignalAlertService } from './services/signalAlerts';
 import { formatQualification, longOnlyCopy, QUALIFICATION_BALANCE, readQualificationCriteria, StrategyQualificationService } from './services/strategyQualification';
 import { connectionManager } from './services/connectionManager';
 import { spotMicrostructureRuntimeRegistry } from './services/marketData/spotMicrostructureRuntimeService';
@@ -136,22 +137,23 @@ newsAnalyzer.setChutesService(chutesService);
 // Initialize SignalGenerator with Chutes
 const signalGenerator = new SignalGenerator(technicalAnalyzer, chutesService);
 
+const fetchPublicCandles = async (symbol: string, timeframe: string, limit: number) => {
+  const raw = await publicCryptoService.getCandlestickData(symbol, timeframe, limit);
+  return raw.map((c: any[]) => ({
+    timestamp: Number(c[0]),
+    open: parseFloat(c[1]),
+    high: parseFloat(c[2]),
+    low: parseFloat(c[3]),
+    close: parseFloat(c[4]),
+    volume: parseFloat(c[5]),
+    date: new Date(Number(c[0])),
+  }));
+};
 // Live entries come from the same strategy code that /backtest runs, on closed
 // candles; news can only veto. Live trading on a symbol requires a fresh
 // long-only backtest of that strategy to pass the qualification thresholds.
 const liveEntrySignal = new LiveEntrySignalService({
-  fetchClosedCandles: async (symbol, timeframe, limit) => {
-    const raw = await publicCryptoService.getCandlestickData(symbol, timeframe, limit);
-    return raw.map((c: any[]) => ({
-      timestamp: Number(c[0]),
-      open: parseFloat(c[1]),
-      high: parseFloat(c[2]),
-      low: parseFloat(c[3]),
-      close: parseFloat(c[4]),
-      volume: parseFloat(c[5]),
-      date: new Date(Number(c[0])),
-    }));
-  },
+  fetchClosedCandles: fetchPublicCandles,
   getNewsSentiment: (symbol) => signalGenerator.getNewsSentiment(symbol),
 });
 
@@ -496,6 +498,17 @@ const notifyByDbUserId = async (message: string, dbUserId?: number): Promise<voi
   if (!user) return;
   await telegramRuntime.sendMessage(Number(user.telegramId), message);
 };
+
+const signalAlerts = new SignalAlertService({
+  strategy: liveStrategy,
+  store: db,
+  fetchCandles: fetchPublicCandles,
+  send: async (userId, message) => {
+    if (!telegramRuntime.canSend()) return false;
+    await notifyByDbUserId(message, userId);
+    return true;
+  },
+});
 
 realTradingEngine.setNotifier(async (message, dbUserId) => {
   try {
@@ -3906,75 +3919,54 @@ bot.command('cancelorder', async (ctx) => {
   }
 });
 
-// ── F3-14: /subscribe <symbol> [interval] ─────────────────────────────────────
-// Register user to receive auto-signal notifications from kline close
+// ── F3-14: /subscribe <symbol> ────────────────────────────────────────────────
 bot.command('subscribe', async (ctx) => {
   try {
     const user = await ensureUser(ctx);
     if (!user) return;
 
-    const args = ctx.message.text.split(' ').slice(1);
-    if (args.length === 0) {
+    const [symbolArg, intervalArg] = ctx.message.text.split(/\s+/).slice(1);
+    if (!symbolArg) {
+      const active = signalAlerts.list(user.id);
       return ctx.reply(
-        '📡 **Cara pakai /subscribe:**\n' +
-        '/subscribe BTCUSDT        — subscribe ke signal 1h (default)\n' +
-        '/subscribe ETHUSDT 4h    — subscribe ke signal 4h\n\n' +
-        'Bot akan mengirim notifikasi otomatis saat ada sinyal BUY/SELL dari kline close.',
+        '📡 Cara pakai: /subscribe BTCUSDT\n\n' +
+        `Bot memberi tahu saat ${liveStrategy.name} membuka atau menutup posisi pada candle ${liveStrategy.timeframe}.\n\n` +
+        `Aktif: ${active.length > 0 ? active.join(', ') : 'belum ada'}`,
       );
     }
+    const symbol = symbolArg.toUpperCase();
+    if (!/^[A-Z0-9]{5,20}$/.test(symbol)) {
+      return ctx.reply('❌ Symbol tidak dikenali. Contoh: /subscribe BTCUSDT');
+    }
 
-    const symbol = args[0].toUpperCase();
-    const interval = (args[1] || '1h').toLowerCase();
-    const userId = user.id;
-
-    // Register signal subscriber in connectionManager
-    connectionManager.addSignalSubscriber(userId, symbol, async (sym, action, confidence, reason) => {
-      const emoji = action === 'BUY' ? '🟢' : '🔴';
-      const confPct = (confidence * 100).toFixed(0);
-      try {
-        await telegramRuntime.sendMessage(
-          ctx.chat.id,
-          `${emoji} **AUTO-SIGNAL — ${sym}**\n\n` +
-          `Action: **${action}**\n` +
-          `Confidence: ${confPct}%\n` +
-          `Reason: ${reason}\n\n` +
-          `⏰ Interval: ${interval}`,
-        );
-      } catch (_) { /* chat might be closed */ }
-    });
-
+    const { nextCheckAt } = await signalAlerts.subscribe(user.id, symbol);
+    const otherInterval = intervalArg && intervalArg.toLowerCase() !== liveStrategy.timeframe
+      ? `Interval ${intervalArg} tidak dipakai: strategi ini hanya diuji pada ${liveStrategy.timeframe}.\n`
+      : '';
     return ctx.reply(
-      `✅ Berhasil subscribe signal **${symbol}** (${interval})\n` +
-      `Bot akan kirim notifikasi otomatis saat ada sinyal BUY/SELL dari kline close.\n\n` +
-      `Gunakan /unsubscribe ${symbol} untuk berhenti.`,
+      `✅ Sinyal ${symbol} aktif (${liveStrategy.name}, candle ${liveStrategy.timeframe}).\n` +
+      otherInterval +
+      `Pengecekan pertama: ${nextCheckAt.toISOString().slice(0, 16).replace('T', ' ')} UTC.\n\n` +
+      'Pesan hanya datang saat ada sinyal, jadi bisa sepi berhari-hari. Tidak ada order yang dibuat.\n' +
+      `Berhenti: /unsubscribe ${symbol}`,
     );
   } catch (error) {
-    return ctx.reply(`❌ Error: ${(error as Error).message}`);
+    return ctx.reply(`❌ Gagal mengaktifkan sinyal: ${(error as Error).message}`);
   }
 });
 
 // ── F3-15: /unsubscribe <symbol> ──────────────────────────────────────────────
-// Remove user from auto-signal notifications
 bot.command('unsubscribe', async (ctx) => {
   try {
     const user = await ensureUser(ctx);
     if (!user) return;
 
-    const args = ctx.message.text.split(' ').slice(1);
-    if (args.length === 0) {
-      return ctx.reply('Usage: /unsubscribe BTCUSDT');
-    }
+    const symbol = ctx.message.text.split(/\s+/)[1]?.toUpperCase();
+    if (!symbol) return ctx.reply('Cara pakai: /unsubscribe BTCUSDT');
 
-    const symbol = args[0].toUpperCase();
-    const userId = user.id;
-
-    const noMoreSubs = connectionManager.removeSignalSubscriber(userId, symbol);
-
-    const msg = noMoreSubs
-      ? `✅ Unsubscribe dari ${symbol} berhasil. Stream dihentikan (tidak ada subscriber lain).`
-      : `✅ Unsubscribe dari ${symbol} berhasil.`;
-
-    return ctx.reply(msg);
+    return ctx.reply(await signalAlerts.unsubscribe(user.id, symbol)
+      ? `✅ Sinyal ${symbol} dihentikan.`
+      : `Sinyal ${symbol} memang tidak aktif.`);
   } catch (error) {
     return ctx.reply(`❌ Error: ${(error as Error).message}`);
   }
@@ -4963,6 +4955,7 @@ void telegramRuntime.launch(
     withLogContext({ service: 'enhancedBot' }).info('Ready to receive Telegram commands');
     withLogContext({ service: 'enhancedBot' }).info('Send /start to see available commands');
     void remindInterruptedSessions();
+    signalAlerts.start().catch((err) => logger.error({ err }, 'Could not load signal subscriptions'));
   },
 ).then((result) => {
   if (result.skipped) {
@@ -4995,6 +4988,7 @@ process.once('SIGINT', () => {
   }
   riskMonitorLoop.stop();
   connectionManager.shutdown();
+  signalAlerts.stop();
   predictionVerifier.stop();
   clearInterval(binanceRestHealthTimer);
   telegramRuntime.stop('SIGINT');
@@ -5011,6 +5005,7 @@ process.once('SIGTERM', () => {
   }
   riskMonitorLoop.stop();
   connectionManager.shutdown();
+  signalAlerts.stop();
   predictionVerifier.stop();
   clearInterval(binanceRestHealthTimer);
   telegramRuntime.stop('SIGTERM');
