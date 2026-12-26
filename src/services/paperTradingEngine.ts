@@ -98,7 +98,22 @@ export class PaperTradingEngine {
         this.userId = userId;
     }
 
+    /** Loads the data and runs the whole simulation; resolves when it has ended. */
     async start(symbol: string, timeframe: string = '5m', dataPoints: number = 1000): Promise<void> {
+        await this.prepare(symbol, timeframe, dataPoints);
+        await this.runTradingLoop(symbol, timeframe);
+    }
+
+    /** Like start(), but resolves once the simulation is running and leaves it in the background. */
+    async launch(symbol: string, timeframe: string = '5m', dataPoints: number = 1000): Promise<void> {
+        await this.prepare(symbol, timeframe, dataPoints);
+        this.runTradingLoop(symbol, timeframe).catch((error) => {
+            this.isRunning = false;
+            logger.error({ err: error }, 'Paper trading stopped by an error');
+        });
+    }
+
+    private async prepare(symbol: string, timeframe: string, dataPoints: number): Promise<void> {
         if (this.isRunning) {
             throw new Error('Paper trading is already running');
         }
@@ -129,10 +144,6 @@ export class PaperTradingEngine {
             }
 
             logger.info(`Paper trading started successfully with ${this.historicalData.length} candles`);
-
-            // Start the main trading loop
-            await this.runTradingLoop(symbol, timeframe);
-
         } catch (error) {
             logger.error({ err: error }, 'Error starting paper trading:');
             throw error;

@@ -1,5 +1,5 @@
 import './utils/telegrafUploadFix'; // must run before any photo/document upload
-import { Telegraf, Markup } from 'telegraf';
+import { Telegraf, Markup, Context } from 'telegraf';
 import { config } from 'dotenv';
 import { TechnicalAnalyzer } from './services/technicalAnalyzer';
 import { NewsAnalyzer } from './services/newsAnalyzer';
@@ -67,6 +67,7 @@ import { predictionVerifier } from './services/predictionVerifier';
 import { healthMonitor } from './services/healthMonitor';
 import { rateLimiter } from './services/rateLimiter';
 import { logger, withLogContext } from './utils/logger';
+import { runSlowCommandsInBackground } from './services/backgroundCommands';
 import { TelegramRuntime, resolveBooleanEnv, resolveTelegramBotToken } from './services/telegramRuntime';
 
 // Web Dashboard
@@ -89,6 +90,8 @@ const bot = new Telegraf(telegramBotToken, {
   handlerTimeout: 600000, // 10 minutes timeout for long-running operations
 });
 const telegramRuntime = new TelegramRuntime(bot, telegramEnabled);
+// Must stay ahead of every command, so a slow one cannot hold back /livetrade close or stop.
+bot.use(runSlowCommandsInBackground(reportBotError));
 const technicalAnalyzer = new TechnicalAnalyzer();
 const newsAnalyzer = new NewsAnalyzer(); // Keep for backwards compatibility
 const priceAlertManager = new PriceAlertManager();
@@ -1102,7 +1105,7 @@ async function handleInlineRun(ctx: any, action: string, symbol: string, chatId:
       const ptConfig: PaperTradingConfig = { initialBalance: 1000, maxOpenTrades: 3, feeOpen: 0.001, feeClose: 0.001, stakeCurrency: 'USDT', updateInterval: 5000 };
       const paperEngine = new PaperTradingEngine(strategy, ptConfig, String(dbUserId));
       ptSession.paperTrading = paperEngine;
-      await paperEngine.start(symbol, '5m', 500);
+      await paperEngine.launch(symbol, '5m', 500);
       await ctx.reply(`✅ Paper trading started — ${symbol}\n💰 Balance: $1000 | Strategy: ${strategy.name}\n\nUse 💼 Portfolio to monitor.`);
       break;
     }
@@ -2157,7 +2160,7 @@ bot.command('papertrade', async (ctx) => {
     session.paperTrading = paperEngine;
 
     // Start paper trading
-    await paperEngine.start(symbol, '5m', 500);
+    await paperEngine.launch(symbol, '5m', 500);
 
     ctx.reply(`✅ Paper trading started for ${symbol}!
 💰 Initial balance: $${paperConfig.initialBalance}
@@ -4770,10 +4773,11 @@ bot.command('leaderboard', async (ctx) => {
 });
 
 // Error handling
-bot.catch((err, ctx) => {
-  withLogContext({ service: 'enhancedBot', userId: ctx.message?.from?.id }).error({ err }, 'Bot error');
-  ctx.reply('❌ An unexpected error occurred. Please try again later.');
-});
+async function reportBotError(err: unknown, ctx: Context): Promise<void> {
+  withLogContext({ service: 'enhancedBot', userId: ctx.from?.id }).error({ err }, 'Bot error');
+  await ctx.reply('❌ An unexpected error occurred. Please try again later.').catch(() => undefined);
+}
+bot.catch(reportBotError);
 
 // Runtime startup visibility
 withLogContext({ service: 'enhancedBot' }).info(

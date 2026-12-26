@@ -2,6 +2,7 @@ import { binanceNow } from './binanceClock';
 import WebSocket from 'ws';
 import crypto from 'crypto';
 import { resolveBinanceEndpoints } from './binanceEndpoints';
+import { logger } from '../utils/logger';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -75,10 +76,17 @@ interface StreamMeta {
 function marketWsBaseUrl(): string {
     return `${resolveBinanceEndpoints().spotMarketWsBaseUrl}/ws`;
 }
-const MAX_RECONNECT_ATTEMPTS = 5;
+/** Failed attempts in a row before the user is told; reconnecting never stops. */
+const ALERT_AFTER_ATTEMPTS = 5;
 const RECONNECT_BASE_DELAY_MS = 1000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
-const STABLE_CONNECTION_MS = 60_000;
+const HANDSHAKE_TIMEOUT_MS = 10_000;
+/**
+ * Binance pings every 20 seconds. Without a message or ping for this long the connection is
+ * dead even if no close arrived, which happens after the computer slept or changed network.
+ */
+const SILENT_CONNECTION_MS = 90_000;
+const LIVENESS_CHECK_MS = 15_000;
 
 // ─── BinanceWebSocketService ───────────────────────────────────────────────────
 
@@ -296,7 +304,15 @@ export class BinanceWebSocketService {
         onMessage: (raw: string) => void,
         onOpen?: (ws: WebSocket) => void,
     ): void {
-        const ws = new WebSocket(url);
+        const ws = new WebSocket(url, { handshakeTimeout: HANDSHAKE_TIMEOUT_MS });
+        let lastHeardAt = Date.now();
+        const livenessTimer = setInterval(() => {
+            if (Date.now() - lastHeardAt < SILENT_CONNECTION_MS) return;
+            logger.warn(`WebSocket stream [${key}] silent for ${SILENT_CONNECTION_MS / 1000}s; reconnecting`);
+            clearInterval(livenessTimer);
+            ws.terminate(); // emits 'close', which reconnects
+        }, LIVENESS_CHECK_MS);
+        livenessTimer.unref?.();
 
         const meta: StreamMeta = {
             ws,
@@ -309,7 +325,12 @@ export class BinanceWebSocketService {
         };
         this.streams.set(key, meta);
 
+        ws.on('ping', () => { lastHeardAt = Date.now(); });
+
         ws.on('open', () => {
+            lastHeardAt = Date.now();
+            const failed = this.reconnectCounters.get(key) ?? 0;
+            if (failed > 0) logger.info(`WebSocket stream [${key}] reconnected after ${failed} attempt(s)`);
             meta.reconnectAttempts = 0;
             meta.connectedAt = Date.now();
             // Reset persistent counter on successful connection
@@ -318,6 +339,7 @@ export class BinanceWebSocketService {
         });
 
         ws.on('message', (data: WebSocket.RawData) => {
+            lastHeardAt = Date.now();
             try {
                 onMessage(data.toString());
             } catch {
@@ -330,6 +352,7 @@ export class BinanceWebSocketService {
         });
 
         ws.on('close', () => {
+            clearInterval(livenessTimer);
             if (meta.destroyed) return;
             this.scheduleReconnect(key, url, type, symbol, onMessage, meta, onOpen);
         });
@@ -350,13 +373,11 @@ export class BinanceWebSocketService {
         const attempts = (this.reconnectCounters.get(key) ?? 0) + 1;
         this.reconnectCounters.set(key, attempts);
 
-        if (attempts > MAX_RECONNECT_ATTEMPTS) {
+        if (attempts === ALERT_AFTER_ATTEMPTS + 1) {
+            logger.warn(`WebSocket stream [${key}] still down after ${ALERT_AFTER_ATTEMPTS} attempts; retrying every ${MAX_RECONNECT_DELAY_MS / 1000}s`);
             this.alertCallback?.(
-                `⚠️ WebSocket stream [${key}] gagal reconnect setelah ${MAX_RECONNECT_ATTEMPTS} percobaan. Stream dihentikan.`,
+                `⚠️ WebSocket stream [${key}] gagal reconnect setelah ${ALERT_AFTER_ATTEMPTS} percobaan. Bot terus mencoba setiap ${MAX_RECONNECT_DELAY_MS / 1000} detik.`,
             );
-            this.streams.delete(key);
-            this.reconnectCounters.delete(key);
-            return;
         }
 
         const delay = Math.min(

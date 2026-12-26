@@ -1522,7 +1522,7 @@ Fase 8 (Web Dashboard) ◄─── Bisa dikerjakan PARALEL sejak Fase 3 selesai
 
 ### Fase 0 ✅ Done jika:
 - [ ] `npm run build` tidak ada error
-- [ ] `npx prisma migrate dev` berjalan tanpa error
+- [x] `npx prisma migrate dev` berjalan tanpa error _(dicek 2026-12-26 dengan `migrate deploy` pada database kosong: 3 migrasi berhasil, tidak ada beda dengan schema)_
 - [ ] Bot bisa start dan semua command lama masih berfungsi
 
 ### Fase 1 ✅ Done jika:
@@ -1531,14 +1531,14 @@ Fase 8 (Web Dashboard) ◄─── Bisa dikerjakan PARALEL sejak Fase 3 selesai
 - [ ] Semua order ter-log di database dan konfirmasi tampil di Telegram
 
 ### Fase 2 ✅ Done jika:
-- [ ] Paper trading hasil dengan slippage terlihat lebih rendah dari tanpa slippage
-- [ ] State paper trading tidak hilang setelah bot restart
+- [x] Paper trading hasil dengan slippage terlihat lebih rendah dari tanpa slippage _(dicek 2026-12-26 dengan BTCUSDT 5m asli: 1,225 dibanding 1,324 USDT tanpa slippage; hanya 1 trade)_
+- [x] State paper trading tidak hilang setelah bot restart _(dicek 2026-12-26 pada salinan database: posisi terbuka pulih di mesin baru)_
 - [ ] Equity curve chart tampil di `/performance`
 
 ### Fase 3 ✅ Done jika:
-- [ ] Harga update < 1 detik di internal sistem (diverifikasi dengan logging timestamp)
-- [ ] Auto-reconnect terbukti berfungsi saat koneksi diputus manual
-- [ ] Sinyal otomatis dikirim ke Telegram saat kline 1h close dengan kondisi entry
+- [x] Harga update < 1 detik di internal sistem (diverifikasi dengan logging timestamp) _(dicek 2026-12-26: keterlambatan median 0,32 detik, p95 0,33 detik; Binance mengirim ticker tiap 1 detik)_
+- [x] Auto-reconnect terbukti berfungsi saat koneksi diputus manual _(dicek 2026-12-26: soket diputus paksa, harga kembali dalam 1,8 detik. Percobaan sambung ulang tidak lagi berhenti setelah 5 kali, dan koneksi yang diam 90 detik diganti)_
+- [ ] Sinyal otomatis dikirim ke Telegram saat kline 1h close dengan kondisi entry _(dicek 2026-12-26: BELUM berfungsi. `/subscribe` hanya mendaftarkan pengguna; `startKlineSignal()` tidak pernah dipanggil bot)_
 
 ### Fase 4 ✅ Done jika:
 - [ ] Walk-forward validation menghasilkan akurasi konsisten > 55% (rata-rata semua window)
@@ -1546,9 +1546,9 @@ Fase 8 (Web Dashboard) ◄─── Bisa dikerjakan PARALEL sejak Fase 3 selesai
 - [ ] Training selesai dalam waktu yang wajar (< 30 menit untuk 2 tahun data)
 
 ### Fase 5 ✅ Done jika:
-- [ ] WFO menghasilkan parameter yang performanya di out-of-sample tidak lebih buruk dari 20% vs in-sample
-- [ ] Bayesian optimizer menemukan parameter yang sama baiknya dengan grid search dalam 1/5 jumlah evaluasi
-- [ ] Monte Carlo test menunjukkan strategi positif dalam > 80% simulasi
+- [ ] WFO menghasilkan parameter yang performanya di out-of-sample tidak lebih buruk dari 20% vs in-sample _(diukur 2026-12-26, 30 hari 5m, SampleStrategy: TIDAK terpenuhi. Out-of-sample negatif di 7 dari 9 window (BTC, ETH, SOL))_
+- [ ] Bayesian optimizer menemukan parameter yang sama baiknya dengan grid search dalam 1/5 jumlah evaluasi _(diukur 2026-12-26, 50 evaluasi: tidak terpenuhi secara konsisten. BTC evaluasi 1 dibanding 7 untuk grid, SOL 37 dibanding 47, ETH tidak pernah menyamai grid. Bahan untuk keputusan F5-6)_
+- [ ] Monte Carlo test menunjukkan strategi positif dalam > 80% simulasi _(dicek 2026-12-26: belum bisa dinilai. Simulasi hanya mengacak urutan trade, sehingga total profit selalu sama di semua simulasi)_
 
 ### Fase 7 ✅ Done jika:
 - [ ] `multiAgentOrchestrator.runAnalysis()` berhasil menghasilkan keputusan BUY/SELL/HOLD dalam < 60 detik

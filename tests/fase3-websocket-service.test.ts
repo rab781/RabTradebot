@@ -212,7 +212,7 @@ describe('F3-Sprint1: BinanceWebSocketService', () => {
         expect(mockWsInstances.length).toBe(4); // original + 3 reconnects
     });
 
-    it('F3-8: after MAX_RECONNECT_ATTEMPTS the stream is removed and alert fires', async () => {
+    it('F3-8: after 5 failed attempts it alerts once and keeps trying until it is back', async () => {
         // For this test: reconnected WSes should fail immediately (not emit 'open').
         // This prevents the reconnect counter from being reset on "successful" open.
         // Real scenario: if server is down, reconnect attempts all fail.
@@ -246,7 +246,7 @@ describe('F3-Sprint1: BinanceWebSocketService', () => {
         svcWithAlert.subscribeTickerStream('BTCUSDT', jest.fn());
         await new Promise((r) => setImmediate(r)); // let first open fire
 
-        // MAX_RECONNECT_ATTEMPTS = 5: simulate 5 disconnects
+        // Simulate 5 disconnects
         // Each disconnect increments counter; reconnected WS never opens so counter stays
         for (let i = 0; i < 5; i++) {
             const ws = mockWsInstances[mockWsInstances.length - 1];
@@ -255,17 +255,33 @@ describe('F3-Sprint1: BinanceWebSocketService', () => {
             await new Promise((r) => setImmediate(r));
         }
 
-        // 6th close crosses the threshold → alert fires and stream is removed
-        const ws = mockWsInstances[mockWsInstances.length - 1];
-        ws.emit('close');
-        jest.advanceTimersByTime(30_000);
-        await new Promise((r) => setImmediate(r));
+        expect(alertCb).not.toHaveBeenCalled();
+        for (let i = 0; i < 10; i++) {
+            mockWsInstances[mockWsInstances.length - 1].emit('close');
+            jest.advanceTimersByTime(30_000);
+            await new Promise((r) => setImmediate(r));
+        }
 
-        expect(svcWithAlert.getActiveStreamCount()).toBe(0);
+        expect(alertCb).toHaveBeenCalledTimes(1);
         expect(alertCb).toHaveBeenCalledWith(expect.stringContaining('gagal reconnect'));
+        expect(svcWithAlert.getActiveStreamCount()).toBe(1);
+        expect(mockWsInstances).toHaveLength(16); // the first connection and 15 attempts
 
         svcWithAlert.unsubscribeAll();
         jest.dontMock('ws');
+    });
+
+    it('replaces a connection that went silent without a close, but not one that is only pinged', async () => {
+        svc.subscribeTickerStream('BTCUSDT', jest.fn());
+        await new Promise((r) => setImmediate(r));
+        for (let i = 0; i < 10; i++) {
+            jest.advanceTimersByTime(20_000);
+            mockWsInstances[0].emit('ping');
+        }
+        expect(mockWsInstances).toHaveLength(1);
+
+        jest.advanceTimersByTime(110_000);
+        expect(mockWsInstances).toHaveLength(2);
     });
 
     // ── F3-9: Unsubscribe ──────────────────────────────────────────────────────
