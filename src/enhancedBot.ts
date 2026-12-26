@@ -51,6 +51,7 @@ import { ImageChartService } from './services/imageChartService';
 import { ChutesService } from './services/chutesService';
 import { AI_TIMING_SOURCE } from './services/databaseService';
 import { svcLine } from './utils/serviceLog';
+import { formatInterruptedSession, LiveSessionMemory } from './services/liveSessionMemory';
 
 // Database Service
 import { db } from './services/databaseService';
@@ -453,6 +454,29 @@ function stopLiveTradingSession(session: {
   // WEB1-C1: release this session's reference to the shared
   // per-symbol Spot market/depth/feature runtime.
   spotMicrostructureRuntimeRegistry.release(session.symbol);
+}
+
+const liveSessionMemory = new LiveSessionMemory(db);
+
+/** Saves or clears the remembered session. A failure only costs the reminder, so it never blocks trading. */
+async function rememberLiveSession(userDbId: number, active: { symbol: string; startedAt: Date } | null): Promise<void> {
+  try {
+    if (active) await liveSessionMemory.remember(userDbId, active.symbol, active.startedAt);
+    else await liveSessionMemory.forget(userDbId);
+  } catch (error) {
+    logger.warn({ err: error }, 'Could not update the remembered live session');
+  }
+}
+
+async function remindInterruptedSessions(): Promise<void> {
+  try {
+    for (const s of await liveSessionMemory.listInterrupted()) {
+      await notifyByDbUserId(formatInterruptedSession(s), s.userId);
+      logger.info(`Reminded user ${s.userId} of the interrupted live session ${s.symbol}`);
+    }
+  } catch (error) {
+    logger.warn({ err: error }, 'Could not send the interrupted live session reminder');
+  }
 }
 
 const notifyByDbUserId = async (message: string, dbUserId?: number): Promise<void> => {
@@ -1184,6 +1208,7 @@ async function handleInlineRun(ctx: any, action: string, symbol: string, chatId:
         // Ownership transferred to the active session.
         // stopLiveTradingSession() will release it.
         microstructureRuntimeAcquired = false;
+        await rememberLiveSession(dbUserId, liveSession.liveTrading);
       } catch (error) {
         if (microstructureRuntimeAcquired) {
           spotMicrostructureRuntimeRegistry.release(symbol);
@@ -1215,6 +1240,7 @@ async function handleInlineRun(ctx: any, action: string, symbol: string, chatId:
       const liveSession = getUserSession(telegramId);
       if (!liveSession.liveTrading?.active) { await ctx.reply('❌ No active live trading session.'); break; }
       stopLiveTradingSession(liveSession.liveTrading);
+      await rememberLiveSession(dbUserId, null);
       liveSession.liveTrading = undefined;
       await ctx.reply('✅ Live trading stopped.');
       break;
@@ -3957,6 +3983,7 @@ bot.command('livetrade', async (ctx) => {
     // Kill switch: halt first so no new entry can slip in, then stop the
     // session and close every live position this user holds.
     await liveRiskGuard.halt(user.id, 'kill_switch', null, 'manual /livetrade kill');
+    await rememberLiveSession(user.id, null);
     if (session.liveTrading?.active) {
       stopLiveTradingSession(session.liveTrading);
       session.liveTrading = undefined;
@@ -3987,6 +4014,9 @@ bot.command('livetrade', async (ctx) => {
   }
 
   if (action === 'stop') {
+    // Also without an active session: this is how the reminder after a restart is turned off.
+    const stoppingUser = await ensureUser(ctx);
+    if (stoppingUser) await rememberLiveSession(stoppingUser.id, null);
     if (!session.liveTrading || !session.liveTrading.active) {
       return ctx.reply('❌ Tidak ada sesi live trading aktif.');
     }
@@ -4061,6 +4091,7 @@ bot.command('livetrade', async (ctx) => {
     // Ownership transferred to the active session.
     // stopLiveTradingSession() will release it.
     microstructureRuntimeAcquired = false;
+    await rememberLiveSession(user.id, session.liveTrading);
 
     const runSignal = async () => {
       if (!session.liveTrading || !session.liveTrading.active) {
@@ -4758,6 +4789,11 @@ async function startCoreRuntime(): Promise<void> {
       );
     }
 
+    // The stream signs its subscription once per connection, so correct the clock first.
+    await binanceOrderService.syncClock().catch((error) => {
+      logger.warn(`[BinanceClock] startup sync failed: ${(error as Error).message}`);
+    });
+
     try {
       connectionManager.startUserDataStreamV2({
         onExecutionReport: (data) => {
@@ -4797,6 +4833,7 @@ void telegramRuntime.launch(
     withLogContext({ service: 'enhancedBot' }).info('Telegram polling started successfully');
     withLogContext({ service: 'enhancedBot' }).info('Ready to receive Telegram commands');
     withLogContext({ service: 'enhancedBot' }).info('Send /start to see available commands');
+    void remindInterruptedSessions();
   },
 ).then((result) => {
   if (result.skipped) {

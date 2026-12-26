@@ -1,3 +1,4 @@
+import { binanceNow } from './binanceClock';
 import WebSocket from 'ws';
 import crypto from 'crypto';
 import { resolveBinanceEndpoints } from './binanceEndpoints';
@@ -204,7 +205,7 @@ export class BinanceWebSocketService {
         };
 
         const onOpen = (ws: WebSocket) => {
-            const timestamp = Date.now();
+            const timestamp = binanceNow();
             const unsignedParams: Record<string, string | number> = { apiKey, timestamp };
             const payload = Object.keys(unsignedParams)
                 .sort()

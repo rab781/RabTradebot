@@ -151,6 +151,14 @@ export class DatabaseService {
         return pref?.value;
     }
 
+    /** Every user's value for one preference. */
+    async getUsersByPreferenceKey(key: string) {
+        return await this.prisma.userPreference.findMany({
+            where: { key },
+            select: { userId: true, value: true }
+        });
+    }
+
     // ============================================================================
     // TRADE OPERATIONS
     // ============================================================================

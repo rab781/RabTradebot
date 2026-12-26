@@ -2,6 +2,7 @@ import axios from 'axios';
 import crypto from 'crypto';
 import { BinanceWebSocketService, UserDataCallbacks, AlertCallback } from './binanceWebSocketService';
 import { binanceOrderService } from './binanceOrderService';
+import { binanceNow } from './binanceClock';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -189,7 +190,7 @@ export class ConnectionManager {
         const baseUrl = binanceOrderService.getBaseUrl();
         const apiKey = process.env.BINANCE_API_KEY || '';
         const apiSecret = process.env.BINANCE_API_SECRET || '';
-        const timestamp = Date.now();
+        const timestamp = binanceNow();
         const queryString = `timestamp=${timestamp}`;
         const signature = crypto.createHmac('sha256', apiSecret).update(queryString).digest('hex');
 
@@ -208,7 +209,7 @@ export class ConnectionManager {
         const baseUrl = binanceOrderService.getBaseUrl();
         const apiKey = process.env.BINANCE_API_KEY || '';
         const apiSecret = process.env.BINANCE_API_SECRET || '';
-        const timestamp = Date.now();
+        const timestamp = binanceNow();
         const queryString = `listenKey=${lk}&timestamp=${timestamp}`;
         const signature = crypto.createHmac('sha256', apiSecret).update(queryString).digest('hex');
 

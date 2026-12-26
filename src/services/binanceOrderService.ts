@@ -1,6 +1,8 @@
 import axios, { AxiosError, AxiosProxyConfig, AxiosRequestConfig, AxiosResponse } from 'axios';
 import { resolveBinanceEndpoints } from './binanceEndpoints';
 import crypto from 'crypto';
+import { binanceNow, recordServerTime } from './binanceClock';
+import { logger } from '../utils/logger';
 import { rateLimiter, RateLimiterSnapshot } from './rateLimiter';
 import {
     LegacySpotMarketTradeRules,
@@ -297,6 +299,15 @@ export class BinanceOrderService {
         return toLegacySpotMarketTradeRules(parsed);
     }
 
+    /** Measures the difference between this computer's clock and Binance's. Returns it in ms (server - local). */
+    async syncClock(): Promise<number> {
+        const requestedAt = Date.now();
+        const response = await axios.request<{ serverTime: number }>(
+            this.buildRequestConfig({ method: 'GET', url: `${this.baseUrl}/api/v3/time` }),
+        );
+        return recordServerTime(Number(response.data?.serverTime), requestedAt, Date.now());
+    }
+
     private async publicRequest<T>(path: string, params?: Record<string, unknown>, weight?: number): Promise<T> {
         return this.requestWithRetry<T>(
             async () => {
@@ -321,7 +332,8 @@ export class BinanceOrderService {
 
         return this.requestWithRetry<T>(
             async () => {
-                const timestamp = Date.now();
+                // Inside the retry closure, so a retry after a clock sync is signed again.
+                const timestamp = binanceNow();
                 const signedParams: Record<string, unknown> = {
                     ...(params || {}),
                     recvWindow: this.recvWindow,
@@ -358,6 +370,7 @@ export class BinanceOrderService {
     ): Promise<T> {
         const maxRetries = 3;
         const baseDelayMs = 1000;
+        let clockSynced = false;
 
         for (let attempt = 0; attempt <= maxRetries; attempt++) {
             await rateLimiter.acquire(bucket, weight, this.rateLimiterTimeoutMs);
@@ -373,6 +386,19 @@ export class BinanceOrderService {
 
                 if (axiosError.response?.headers) {
                     rateLimiter.syncFromHeaders(axiosError.response.headers as Record<string, unknown>);
+                }
+
+                // -1021: refused for its timestamp before it was processed, so sending
+                // it again cannot place an order twice.
+                if (binanceCode === -1021 && !clockSynced && attempt < maxRetries) {
+                    clockSynced = true;
+                    try {
+                        const offset = await this.syncClock();
+                        logger.warn(`[BinanceClock] timestamp refused, corrected by ${offset}ms and retrying`);
+                        continue;
+                    } catch (syncError) {
+                        logger.warn(`[BinanceClock] sync failed: ${(syncError as Error).message}`);
+                    }
                 }
 
                 const shouldNeverRetry = binanceCode === -2010 || binanceCode === -1121;
