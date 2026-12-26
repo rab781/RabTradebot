@@ -23,6 +23,12 @@ export interface OptimizationSpace {
 }
 
 /**
+ * Backtests never wait on I/O, so a run of them blocks the whole process. Awaiting this
+ * between two backtests lets the live session check prices and stops in the meantime.
+ */
+export const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+/**
  * F5-2: picks the parameter set with the highest mean score across windows.
  * Candidates with no scores are ignored; ties keep the earlier candidate.
  */
@@ -66,6 +72,7 @@ export interface ParetoPoint {
     params: Record<string, any>;
     objectives: { returnPct: number; drawdownPct: number; winRate: number; profitFactor: number };
     isDominated: boolean;
+    totalTrades?: number;
 }
 
 export interface ParetoResult {
@@ -118,6 +125,7 @@ export class StrategyOptimizer {
 
         for (let i = 0; i < totalCombinations; i++) {
             const params = parameterCombinations[i];
+            await yieldToEventLoop();
             
             try {
                 // Apply parameters to strategy
@@ -150,6 +158,7 @@ export class StrategyOptimizer {
                 results.push({
                     params: params,
                     score: score,
+                    evaluation: i + 1,
                     backtestResult: backtestResult
                 });
 
@@ -565,6 +574,7 @@ ${Object.entries(parameterImportance)
             enableProtections: false,
             dryRunWallet: 1000
         });
+        await yieldToEventLoop();
         const result = await backtestEngine.runBacktest(data);
         return { score: this.calculateScore(result), result };
     }
@@ -665,7 +675,8 @@ Higher ratio (closer to 1.0) indicates less overfitting.
                 winRate: r.backtestResult.winRate,
                 profitFactor: r.backtestResult.profitFactor
             },
-            isDominated: false
+            isDominated: false,
+            totalTrades: r.backtestResult.totalTrades
         }));
 
         // Find non-dominated points (simple pairwise comparison)
@@ -678,11 +689,16 @@ Higher ratio (closer to 1.0) indicates less overfitting.
                 const jObj = allPoints[j].objectives;
 
                 // i dominates j if: return >= j.return AND drawdown <= j.drawdown AND winrate >= j.winrate
+                // AND profit factor >= j.profit factor, with at least one of the four strictly better
                 const idominatesj = 
                     iObj.returnPct >= jObj.returnPct &&
                     iObj.drawdownPct <= jObj.drawdownPct &&
                     iObj.winRate >= jObj.winRate &&
-                    (iObj.returnPct > jObj.returnPct || iObj.drawdownPct < jObj.drawdownPct);
+                    iObj.profitFactor >= jObj.profitFactor &&
+                    (iObj.returnPct > jObj.returnPct ||
+                        iObj.drawdownPct < jObj.drawdownPct ||
+                        iObj.winRate > jObj.winRate ||
+                        iObj.profitFactor > jObj.profitFactor);
 
                 if (idominatesj) {
                     allPoints[j].isDominated = true;

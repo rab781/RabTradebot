@@ -133,6 +133,8 @@ export interface StrategyOptimizationParams {
 export interface StrategyOptimizationResult {
     params: { [key: string]: any };
     score: number;
+    /** 1-based position in the order the optimizer tried it (results are returned sorted by score). */
+    evaluation?: number;
     backtestResult: BacktestResult;
 }
 

@@ -3,8 +3,8 @@
  * Pure functions: they take results and return strings, so they can be tested
  * without running a backtest.
  */
-import { WFOResult, MonteCarloResult, ParetoResult } from './strategyOptimizer';
-import { Trade } from '../types/strategy';
+import { WFOResult, MonteCarloResult, ParetoPoint, ParetoResult } from './strategyOptimizer';
+import { StrategyOptimizationResult, Trade } from '../types/strategy';
 
 /** Telegram replies are capped at 4096 characters; keep each section short. */
 export const MAX_SECTION_CHARS = 1200;
@@ -47,14 +47,25 @@ export function formatMonteCarloSection(mc: MonteCarloResult, tradeCount: number
     );
 }
 
+/** The profit factor is Infinity when no trade lost. */
+function formatProfitFactor(value: number): string {
+    return Number.isFinite(value) ? value.toFixed(2) : 'no losses';
+}
+
 /** F5-11: the non-dominated set, ranked by return. */
 export function formatParetoSection(pareto: ParetoResult, top: number = 3): string {
     const ranked = [...pareto.frontier].sort((a, b) => b.objectives.returnPct - a.objectives.returnPct);
-    const lines = ranked.slice(0, top).map((p, i) => {
+    // Different parameters can give exactly the same trades: show each outcome once.
+    const seen = new Set<string>();
+    const distinct = ranked.filter((p) => {
+        const key = Object.values(p.objectives).join('|');
+        return !seen.has(key) && seen.add(key);
+    });
+    const lines = distinct.slice(0, top).map((p, i) => {
         const o = p.objectives;
         return (
             `${i + 1}. return=${o.returnPct.toFixed(2)}% dd=${o.drawdownPct.toFixed(2)}% ` +
-            `win=${o.winRate.toFixed(1)}% PF=${o.profitFactor.toFixed(2)}`
+            `win=${o.winRate.toFixed(1)}% PF=${formatProfitFactor(o.profitFactor)}`
         );
     });
     return clip(
@@ -70,6 +81,84 @@ export function formatEfficiencySection(gridScore: number, gridEvals: number, ba
         `⚙️ BAYESIAN (TPE) vs GRID\n` +
             `Grid: ${gridEvals} evals, best score ${gridScore.toFixed(4)}\n` +
             `TPE: ${bayesEvals} evals, best score ${bayesScore.toFixed(4)} (${change >= 0 ? '+' : ''}${change.toFixed(1)}%)`
+    );
+}
+
+/** F5-8: the evaluation at which a method first reached `target`, or null when it never did. */
+export function evaluationsToReach(results: StrategyOptimizationResult[], target: number): number | null {
+    let first: number | null = null;
+    for (const r of results) {
+        if (r.evaluation === undefined || r.score < target) continue;
+        if (first === null || r.evaluation < first) first = r.evaluation;
+    }
+    return first;
+}
+
+/** F5-8: evaluations each method needed for the best score that both of them reached. */
+export function formatSameScoreLine(grid: StrategyOptimizationResult[], bayes: StrategyOptimizationResult[]): string {
+    if (!grid.length || !bayes.length) return '';
+    const best = (rows: StrategyOptimizationResult[]) => rows.reduce((max, r) => Math.max(max, r.score), -Infinity);
+    const target = Math.min(best(grid), best(bayes));
+    const gridEvals = evaluationsToReach(grid, target);
+    const bayesEvals = evaluationsToReach(bayes, target);
+    if (gridEvals === null || bayesEvals === null) return '';
+    return (
+        `Evals to reach the same score (${target.toFixed(4)}): grid ${gridEvals}, TPE ${bayesEvals}\n` +
+        'One run only: both methods start from random points, so this varies between runs.'
+    );
+}
+
+export type ParetoPreference = 'return' | 'drawdown' | 'winrate' | 'pf' | 'balanced';
+
+export const PARETO_PREFERENCES: Record<ParetoPreference, string> = {
+    return: 'Return tertinggi',
+    drawdown: 'Drawdown terendah',
+    winrate: 'Win rate tertinggi',
+    pf: 'Profit factor tertinggi',
+    balanced: 'Seimbang',
+};
+
+/** F5-11: the frontier point that fits one preference. "balanced" is closest to the best value of all four objectives. */
+export function pickParetoPoint(frontier: ParetoPoint[], preference: ParetoPreference): ParetoPoint | null {
+    if (!frontier.length) return null;
+    // Without a single loss the profit factor is Infinity, which cannot be scaled: cap it at 10.
+    const objectives = (p: ParetoPoint) => ({
+        return: p.objectives.returnPct,
+        drawdown: -p.objectives.drawdownPct,
+        winrate: p.objectives.winRate,
+        pf: Math.min(p.objectives.profitFactor, 10),
+    });
+    const keys = ['return', 'drawdown', 'winrate', 'pf'] as const;
+    const rows = frontier.map(objectives);
+    const low = keys.map((k) => Math.min(...rows.map((r) => r[k])));
+    const high = keys.map((k) => Math.max(...rows.map((r) => r[k])));
+    const share = (row: (typeof rows)[number]) =>
+        keys.map((k, i) => (high[i] === low[i] ? 1 : (row[k] - low[i]) / (high[i] - low[i])));
+    const total = (row: (typeof rows)[number]) => share(row).reduce((sum, v) => sum + v, 0);
+    const value = (row: (typeof rows)[number]) =>
+        preference === 'balanced' ? -Math.hypot(...share(row).map((v) => 1 - v)) : row[preference];
+
+    let best = 0;
+    for (let i = 1; i < rows.length; i++) {
+        const diff = value(rows[i]) - value(rows[best]);
+        // On a tie the point that is better overall wins.
+        if (diff > 0 || (diff === 0 && total(rows[i]) > total(rows[best]))) best = i;
+    }
+    return frontier[best];
+}
+
+/** F5-11: reply after the user picked a preference. */
+export function formatParetoChoice(point: ParetoPoint, preference: ParetoPreference, symbol: string): string {
+    const o = point.objectives;
+    const params = Object.entries(point.params).map(([k, v]) => `${k}: ${v}`).join('\n');
+    const few = point.totalTrades !== undefined && point.totalTrades < 30;
+    return clip(
+        `🎚 ${PARETO_PREFERENCES[preference]} (${symbol})\n\n${params}\n\n` +
+            `Return: ${o.returnPct.toFixed(2)}%\nMax drawdown: ${o.drawdownPct.toFixed(2)}%\n` +
+            `Win rate: ${o.winRate.toFixed(1)}%\nProfit factor: ${formatProfitFactor(o.profitFactor)}\n` +
+            `Jumlah trade: ${point.totalTrades ?? '-'}\n\n` +
+            (few ? '⚠️ Kurang dari 30 trade: angka ini bisa jadi kebetulan.\n' : '') +
+            'Ini hasil backtest untuk perbandingan. Strategi live tidak berubah.'
     );
 }
 

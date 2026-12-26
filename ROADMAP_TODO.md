@@ -487,7 +487,7 @@
   - Modelkan distribusi parameter untuk kedua grup dengan kernel density estimation
   - Pilih parameter berikutnya yang memaksimalkan rasio `p(good) / p(bad)`
 
-- [ ] **[F5-8]** Bandingkan efisiensi Bayesian vs Grid search di command `/optimize`: — _Sebagian: `/optimize` menampilkan jumlah evaluasi dan skor terbaik kedua metode. Belum ada hitungan "evaluasi yang dibutuhkan untuk mencapai skor yang sama"._
+- [x] **[F5-8]** Bandingkan efisiensi Bayesian vs Grid search di command `/optimize`: — _Selesai 2026-12-26: `/optimize` juga menampilkan evaluasi ke berapa tiap metode mencapai skor terbaik yang dicapai keduanya. Satu run saja, jadi angkanya berubah antar run._
   - Jumlah evaluasi yang diperlukan untuk mencapai skor yang sama
 
 ### 5.3 Monte Carlo Robustness Test
@@ -503,7 +503,7 @@
 
 ### 5.4 Multi-Objective Optimization
 
-- [ ] **[F5-11]** Tambah mode optimasi "Pareto Frontier" — tampilkan trade-off antara: — _Sebagian: frontier tampil di `/optimize`, tetapi dominasi belum memakai profit factor dan user belum bisa memilih titik._
+- [x] **[F5-11]** Tambah mode optimasi "Pareto Frontier" — tampilkan trade-off antara: — _Selesai 2026-12-26: dominasi memakai keempat ukuran, hasil tanpa trade dibuang, dan tombol di `/optimize` memilih titik (seimbang, return, drawdown, win rate, profit factor). Hanya menampilkan parameter; strategi live tidak berubah._
   - Return vs Drawdown
   - Win Rate vs Profit Factor
   - Biarkan user pilih titik di Pareto frontier sesuai preferensi risiko

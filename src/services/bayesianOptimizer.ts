@@ -1,6 +1,6 @@
 import { IStrategy, StrategyOptimizationResult } from '../types/strategy';
 import { OHLCVCandle } from '../types/dataframe';
-import { StrategyOptimizer, OptimizationConfig, OptimizationSpace } from './strategyOptimizer';
+import { StrategyOptimizer, OptimizationConfig, OptimizationSpace, yieldToEventLoop } from './strategyOptimizer';
 import { logger } from '../utils/logger';
 
 /**
@@ -51,7 +51,7 @@ export class BayesianOptimizer {
 
         for (let i = 0; i < randomParams.length; i++) {
             const params = randomParams[i];
-            const result = await this.evaluateParams(params);
+            const result = { ...(await this.evaluateParams(params)), evaluation: i + 1 };
             results.push(result);
             this.evaluationHistory.push({ params, score: result.score });
 
@@ -73,7 +73,7 @@ export class BayesianOptimizer {
 
             // Sample next candidate
             const nextParams = this.sampleNextParams(good, bad);
-            const result = await this.evaluateParams(nextParams);
+            const result = { ...(await this.evaluateParams(nextParams)), evaluation: i + 1 };
 
             results.push(result);
             this.evaluationHistory.push({ params: nextParams, score: result.score });
@@ -237,6 +237,7 @@ export class BayesianOptimizer {
      * Evaluate a parameter set and return StrategyOptimizationResult
      */
     private async evaluateParams(params: Record<string, any>): Promise<StrategyOptimizationResult> {
+        await yieldToEventLoop();
         const optimizer = new StrategyOptimizer(
             this.strategy,
             this.data,

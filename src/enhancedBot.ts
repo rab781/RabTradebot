@@ -13,12 +13,17 @@ import { TradingViewService } from './services/TradingViewService';
 import { BacktestEngine } from './services/backtestEngine';
 import { PaperTradingEngine, PaperTradingConfig } from './services/paperTradingEngine';
 import { DataManager, HistoricalDataConfig } from './services/dataManager';
-import { StrategyOptimizer, OptimizationConfig } from './services/strategyOptimizer';
+import { StrategyOptimizer, OptimizationConfig, ParetoPoint } from './services/strategyOptimizer';
 import { BayesianOptimizer } from './services/bayesianOptimizer';
 import {
   formatWfoSection,
   formatMonteCarloSection,
+  formatParetoChoice,
   formatParetoSection,
+  formatSameScoreLine,
+  PARETO_PREFERENCES,
+  ParetoPreference,
+  pickParetoPoint,
   formatEfficiencySection,
   tradesForMonteCarlo,
 } from './services/optimizationReport';
@@ -2319,6 +2324,21 @@ ${result.recentTrades
 });
 
 // Strategy optimization command
+/** F5-11: frontier of the last /optimize per chat, for the preference buttons. Lost on restart. */
+const paretoRuns = new Map<number, { runId: string; symbol: string; frontier: ParetoPoint[] }>();
+
+bot.action(/^pareto:(\w+):(return|drawdown|winrate|pf|balanced)$/, async (ctx) => {
+  await ctx.answerCbQuery();
+  const run = ctx.chat ? paretoRuns.get(ctx.chat.id) : undefined;
+  const preference = ctx.match[2] as ParetoPreference;
+  const point = run?.runId === ctx.match[1] ? pickParetoPoint(run.frontier, preference) : null;
+  if (!run || !point) {
+    await ctx.reply('ℹ️ Hasil optimasi ini sudah tidak tersimpan. Jalankan /optimize lagi.');
+    return;
+  }
+  await ctx.reply(formatParetoChoice(point, preference, run.symbol));
+});
+
 bot.command('optimize', async (ctx) => {
   const args = ctx.message.text.split(' ');
   const symbol = args[1]?.toUpperCase();
@@ -2424,7 +2444,9 @@ Tested ${results.length} parameter combinations.
     sections.push(formatMonteCarloSection(monteCarlo, bestTrades.length));
 
     // F5-11: Pareto frontier over the grid results.
-    sections.push(formatParetoSection(optimizer.computeParetoFrontier(results)));
+    // Without a trade, drawdown is 0%, so such a result would always look like the safest one.
+    const pareto = optimizer.computeParetoFrontier(results.filter((r) => r.backtestResult.totalTrades > 0));
+    sections.push(formatParetoSection(pareto));
 
     // F5-8: Bayesian (TPE) run with the same budget, compared with grid.
     try {
@@ -2437,7 +2459,8 @@ Tested ${results.length} parameter combinations.
       if (bayesResults.length > 0) {
         const gridBest = Math.max(...results.map((r) => r.score));
         const bayesBest = Math.max(...bayesResults.map((r) => r.score));
-        sections.push(formatEfficiencySection(gridBest, results.length, bayesBest, bayesResults.length));
+        const efficiency = formatEfficiencySection(gridBest, results.length, bayesBest, bayesResults.length);
+        sections.push(`${efficiency}\n${formatSameScoreLine(results, bayesResults)}`.trim());
       }
     } catch (err) {
       sections.push(`⚙️ BAYESIAN skipped: ${(err as Error).message}`);
@@ -2445,6 +2468,21 @@ Tested ${results.length} parameter combinations.
 
     for (const section of sections) {
       await ctx.reply(section);
+    }
+
+    if (pareto.frontier.length > 1) {
+      const runId = Date.now().toString(36);
+      paretoRuns.set(ctx.chat.id, { runId, symbol, frontier: pareto.frontier });
+      const button = (key: ParetoPreference) =>
+        Markup.button.callback(PARETO_PREFERENCES[key], `pareto:${runId}:${key}`);
+      await ctx.reply(
+        '🎚 Pilih titik di Pareto frontier sesuai preferensi risiko:',
+        Markup.inlineKeyboard([
+          [button('balanced')],
+          [button('return'), button('drawdown')],
+          [button('winrate'), button('pf')],
+        ]),
+      );
     }
   } catch (error) {
     logger.error({ err: error }, 'Optimization error:');
