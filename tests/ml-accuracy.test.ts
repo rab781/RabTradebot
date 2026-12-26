@@ -184,4 +184,11 @@ describe('what the user sees', () => {
         await monitor.checkModelAccuracy();
         expect(alert).toHaveBeenCalledTimes(1);
     });
+
+    it('keeps the ML commands out of the Telegram menus and help', () => {
+        const source = fs.readFileSync(path.join(__dirname, '../src/enhancedBot.ts'), 'utf8');
+        expect(source).not.toMatch(/Markup\.button\.callback\([^)]*'run:ml/);
+        expect(source).not.toMatch(/^\/(mlpredict|trainmodel|mlstatus|mlstats)\b[^$\n]* - /m);
+        expect(source).toContain("bot.command('mlstatus'");
+    });
 });

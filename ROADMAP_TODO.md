@@ -21,6 +21,7 @@
 | 8 | Web Dashboard (Kinetic Observatory) | 🔄 In Progress | +10 pts | 89% (25/28) |
 | 9 | Analysis Pipeline Hardening | ✅ Done | +5 pts | 100% (18/18) |
 | 10 | News Intelligence Upgrade | 🔄 In Progress | +5 pts | 72% (13/18) |
+| 11 | Prediksi Berbasis Bukti (pengganti model GRU) | 🔄 In Progress | — | 10% (1/10) |
 
 **Scorecard Saat Ini: 97 / 100** ✅ (Fase 0 + Fase 1 + Fase 2 + Fase 3 + Fase 4 + Fase 5 + Fase 6 complete; Fase 8, 9, 10 sebagian; Fase 7 belum dimulai)
 
@@ -360,6 +361,8 @@
 ---
 
 ## ✅ FASE 4 — ML Pipeline Improvement *(Selesai: 2026-03-25)*
+
+> **Hasil uji 2026-12-26:** model GRU tidak lebih baik dari tebakan sederhana (33,5% vs 50,5% pada 1.264 jam). Disembunyikan dari Telegram dan digantikan **Fase 11**.
 
 > **Estimasi:** 1–2 Minggu
 > **Prioritas:** 🟡 Menengah — Meningkatkan Edge
@@ -1335,6 +1338,63 @@ Alpha Vantage failed, trying Binance...                              ← provide
 - [x] Deduplication berjalan: tidak ada artikel yang sama muncul dari 2 sumber berbeda _(dicek 2026-12-26 untuk BTC, ETH, XRP: 0 duplikat dari 25 artikel)_
 - [x] `/news XRPUSDT` berfungsi dan selesai dalam < 5 detik _(pengumpulan dan analisis 1,5 detik, dicek 2026-12-26; waktu kirim Telegram tidak ikut diukur)_
 - [x] Setidaknya 1 historical sentiment record tersimpan per analisis di DB _(dicek 2026-12-26 pada salinan database)_
+
+---
+
+## 🔬 FASE 11 — Prediksi Berbasis Bukti *(Baru: 2026-12-26)*
+
+> **Dasar:** [RISET_PREDIKSI.md](RISET_PREDIKSI.md) — paper yang mendukung, paper yang membantah, dan uji awal data kita.
+> **Tujuan:** menggabungkan statistik, ML, berita, dan makro, tetapi tiap bagian baru masuk setelah terbukti menambah hasil.
+> **Perubahan arah:** berhenti menebak naik/turun satu koin per jam. Yang ditebak: seberapa besar gerakannya, dan koin mana yang lebih kuat dari koin lain.
+
+### 11.0 Aturan lulus (ditetapkan sebelum melihat hasil)
+
+1. Dibandingkan dengan tebakan sederhana dan dengan strategi live sekarang.
+2. Hanya data yang tidak dipakai melatih atau memilih yang dihitung. Periode sesudah data paper berakhir dilaporkan terpisah.
+3. Biaya minimal 0,15% per transaksi, sinyal dieksekusi sesudah candle tutup.
+4. Koin yang sudah dihapus dari bursa ikut dihitung.
+5. Semua percobaan dicatat, dan Sharpe dikoreksi dengan jumlah percobaan (Deflated Sharpe Ratio di atas 0,95).
+6. Dibandingkan pada risiko yang sama, supaya "posisi lebih kecil" tidak terlihat seperti keahlian.
+
+### 11.1 Fondasi
+
+- [x] **[F11-1]** Sembunyikan fitur ML lama dari menu dan `/help` Telegram, tulis hasil riset — _Selesai 2026-12-26. Perintahnya tetap ada kalau diketik._
+- [ ] **[F11-2]** Alat uji bersama: walk-forward, pembanding, biaya, block bootstrap, Deflated Sharpe, catatan percobaan
+  - Selesai jika angka uji awal di dokumen riset bisa diulang dengan alat ini
+
+### 11.2 Volatilitas (bukti terkuat)
+
+- [ ] **[F11-3]** Ramalan volatilitas HAR harian per koin
+  - Lulus jika mengalahkan rata-rata 30 hari di sedikitnya 5 dari 6 koin
+- [ ] **[F11-4]** Ukuran posisi dari ramalan volatilitas, diuji di backtest strategi live
+  - Lulus jika Sharpe lebih tinggi dari posisi tetap dengan risiko yang sama. Kalau tidak lulus, cukup pakai posisi lebih kecil yang tetap
+
+### 11.3 Memilih koin terkuat (kandidat ML utama)
+
+- [ ] **[F11-5]** Dataset banyak koin termasuk yang sudah dihapus, dari arsip publik `data.binance.vision`
+  - Sudah dicek: LUNAUSDT dan FTTUSDT masih tersedia. Ticker yang dipakai ulang (LUNA lama dan baru) harus dipisah
+- [ ] **[F11-6]** Ulangi CTREND (Fieberg dkk., JFQA 2025): elastic net mingguan atas indikator teknikal, versi beli saja di spot
+  - Uji utama: Juni 2022 sampai sekarang, sesudah data paper berakhir
+  - Pembanding: semua koin dengan bobot sama, dan momentum sederhana
+  - **Aturan berhenti:** kalau tidak lulus 11.0, berhenti. Jangan disetel sampai terlihat bagus
+
+### 11.4 Data tambahan, satu per satu
+
+- [ ] **[F11-7]** Funding/basis sebagai peringatan risiko (BIS WP 1087: basis tinggi mendahului kejatuhan)
+- [ ] **[F11-8]** Berita dan makro: simpan data beserta waktu diketahuinya, lalu uji apakah memperbaiki ramalan **volatilitas**
+  - Sentimen: paper bertentangan, dan riwayat F10-16 masih terlalu pendek. Menggantikan F10-18
+  - Makro: jadwal FOMC dan CPI, serta korelasi dengan saham AS (satu-satunya prediktor yang lolos di Yae & Tian 2022)
+
+### 11.5 Gabungan dan pembuktian
+
+- [ ] **[F11-9]** Gabungkan hanya bagian yang lulus, dan tunjukkan nilai tambah tiap bagian dengan mencabutnya satu per satu
+- [ ] **[F11-10]** Jalankan berdampingan dengan strategi live di paper trading minimal 90 hari sebelum dipakai live
+  - 90 hari hanya cukup untuk menemukan kesalahan eksekusi, bukan untuk membuktikan untung
+
+### 📋 Definisi "Done" Fase 11
+
+- [ ] Setiap bagian punya hasil lulus atau gagal yang tercatat. Hasil gagal juga dihitung selesai
+- [ ] Tidak ada model yang memengaruhi order live tanpa lulus 11.0
 
 ---
 

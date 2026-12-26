@@ -360,7 +360,6 @@ function buildCategoryMenuInline(symbol: string, category: string) {
         ],
         [
           Markup.button.callback('🦅 OpenClaw', 'run:openclaw'),
-          Markup.button.callback('🧠 ML Predict', 'run:mlpredict'),
           Markup.button.callback('📈 Chart 1h', 'run:chart'),
         ],
         [
@@ -427,7 +426,6 @@ function buildCategoryMenuInline(symbol: string, category: string) {
           Markup.button.callback('🌐 API Status', 'run:apistatus'),
           Markup.button.callback('🩺 Healthcheck', 'run:healthcheck'),
           Markup.button.callback('🤖 AI Status', 'run:pstatus'),
-          Markup.button.callback('🧠 ML Status', 'run:mlstatus'),
         ],
         [
           Markup.button.callback('⬇️ Download Data', 'run:download'),
@@ -1382,7 +1380,6 @@ This bot now includes powerful freqtrade-inspired features:
 /cancelorder <orderId> [symbol] - Cancel live order
 /liveportfolio - View non-zero balances + open orders
 /pstatus - Check Chutes AI configuration
-/mlstatus - Check ML model status
 
 ⚡ QUICK MENU (NEW):
 /coin BTCUSDT - Set coin aktif sekali
@@ -1405,17 +1402,11 @@ bot.command('help', (ctx) => {
    • Chart generation with indicators
 /fullanalysis [symbol] - Technical + News analysis
 
-🔹 🦅 OPENCLAW & ML (NEW!):
-/openclaw [symbol] - Advanced ML-powered analysis
+🔹 🦅 OPENCLAW:
+/openclaw [symbol] - Multi-indicator analysis
    • Market regime detection
    • Multi-indicator confluence
    • Smart entry/exit signals
-/mlpredict [symbol] - ML forecast for the next hour
-   • AI-powered forecast
-   • Confidence scoring
-/trainmodel [symbol] [days] - Train ML model (30-365 days)
-   Example: /trainmodel BTCUSDT 60
-/mlstatus - Check ML model status
 
 🔹 🐦 NEWS & SOCIAL MEDIA:
 /pnews [symbol] - AI news analysis (Chutes - Real-time)
@@ -1462,8 +1453,7 @@ Tip: setelah set coin, cukup tap tombol command tanpa ngetik ulang symbol.
 /delalert [symbol] - Delete price alert
 
 📊 ANALYTICS & PERFORMANCE:
-/stats - Your trading statistics & ML performance
-/mlstats [symbol] - ML prediction accuracy stats
+/stats - Your trading statistics
 /strategystats [symbol] - Compare strategy performance
 /leaderboard - Top symbols & strategies leaderboard
 
@@ -1474,15 +1464,13 @@ Tip: setelah set coin, cukup tap tombol command tanpa ngetik ulang symbol.
    • Private API auth (if keys configured)
    • Account permissions & non-zero balances
    • Rate limit info
-/healthcheck - Full system health (DB, REST, WS, ML, process)
+/healthcheck - Full system health (DB, REST, WS, process)
 /logs [N] - Show recent ErrorLog rows (admin only)
 /logs ai [N] - Show AI request timings (admin only)
 /pstatus - Check Chutes AI configuration
-/mlstatus - Check ML model status
 
 📈 NEW FEATURES:
-• 🦅 OpenClaw strategy with ML integration
-• 🧠 GRU price predictions with tracking
+• 🦅 OpenClaw multi-indicator strategy
 • 🤖 AI-powered market analysis
 • 📊 Performance analytics & statistics
 • 💾 Automatic data caching
@@ -2591,6 +2579,8 @@ bot.command('strategies', (ctx) => {
 
 // ============================================================================
 // OPENCLAW & ML COMMANDS
+// The ML commands still work but are left out of the menus and /help: on unseen data the GRU
+// model was no better than a fixed guess (ROADMAP_TODO.md, Fase 11).
 // ============================================================================
 
 // OpenClaw analysis command
@@ -2786,7 +2776,7 @@ bot.command('strategies', (ctx) => {
 🦅 OpenClawStrategy v1.0.0 ⭐ NEW!
 - Timeframe: 1h
 - Type: Long/Short
-- Features: Market regime detection, ML integration
+- Features: Market regime detection
 - Indicators: RSI(7,14,21), MACD, EMA(9,21,50,200), ADX, BB, ATR
 - Entry: Regime-adaptive multi-indicator confluence
 - Exit: Dynamic based on market conditions
@@ -2809,10 +2799,9 @@ bot.command('strategies', (ctx) => {
 ✅ Entry/exit signals
 ✅ Backtesting compatible
 ✅ Optimization ready
-✅ ML integration (OpenClaw)
 
 💡 TIP: Use /optimize to find the best parameters for any strategy!
-💡 TIP: Use /openclaw for advanced ML-powered analysis!
+💡 TIP: Use /openclaw for multi-indicator analysis!
     `;
 
   return;
@@ -3461,7 +3450,6 @@ bot.command('healthcheck', async (ctx) => {
       fmt('Database', comp.database),
       fmt('Binance REST', comp.binanceRest),
       fmt('WebSocket', comp.binanceWs),
-      fmt('ML Model', comp.modelAccuracy),
       fmt('Drawdown', comp.accountDrawdown),
       fmt('Balance', comp.accountBalance),
       fmt('Process', comp.botProcess),
@@ -4242,9 +4230,6 @@ bot.command('stats', async (ctx) => {
     // Get trade stats
     const tradeStats = await db.getUserTradeStats(user.id);
 
-    // Get prediction stats
-    const predictionStats = await db.getPredictionStats(undefined, undefined, user.id);
-
     // Get active alerts count
     const alerts = await db.getActiveAlerts(user.id);
 
@@ -4261,13 +4246,9 @@ Total Profit: $${tradeStats.totalProfit.toFixed(2)}
 Best Trade: $${tradeStats.bestTrade?.toFixed(2) || '0.00'}
 Worst Trade: $${tradeStats.worstTrade?.toFixed(2) || '0.00'}
 
-🤖 ML PREDICTIONS:
-${formatStats(predictionStats)}
-
 🔔 ALERTS:
 Active Alerts: ${alerts.length}
 
-Use /mlstats for detailed ML performance
 Use /strategystats to compare strategies
         `;
 
@@ -4455,7 +4436,6 @@ bot.command('leaderboard', async (ctx) => {
 📊 COMING SOON:
 • Top performing symbols
 • Best strategies per symbol
-• Most accurate ML predictions
 • Top traders (if multi-user)
 
 💡 Use /stats to see your personal performance
