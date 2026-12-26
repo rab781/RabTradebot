@@ -877,7 +877,7 @@
 
 > **Reference:** Stitch Screen ID `3937523f7d774ee7b5abaa5524abea64`
 
-- [ ] **[F8-19]** Buat `src/web/src/pages/aiAnalysis.ts` _(🟡 Sebagian 2026-12-20: halaman Signals (tabel sinyal + confidence). Sentiment gauge, agent card, ML stats belum)_
+- [ ] **[F8-19]** Buat `src/web/src/pages/aiAnalysis.ts` _(🟡 Sebagian 2026-12-26: halaman Signals (`src/web/src/pages/signals.ts`) menampilkan sentiment gauge dan artikel terakhir (`GET /api/analysis/sentiment`), akurasi ML dengan confusion matrix (`GET /api/analysis/ml`), dan tabel sinyal. Tersisa: agent card, menunggu Fase 7)_
   - **Widget: Sentiment Gauge** — donut chart menunjukkan skor sentimen (-1 hingga +1)
   - **Widget: Agent Decision Card** — output terakhir dari multi-agent (jika Fase 7 aktif)
   - **Widget: Signal Timeline** — list sinyal terakhir dengan timestamp dan confidence bar

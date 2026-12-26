@@ -172,6 +172,20 @@ th[aria-sort='ascending'] .sort-button::after { content: ' ↑'; }
   stroke-dasharray: 3 3;
 }
 
+/* News sentiment ring, -1 to +1. */
+.gauge { display: block; width: 150px; margin: 9px auto; }
+.gauge circle { fill: none; stroke-width: 9; }
+.gauge .track { stroke: var(--panel-soft); }
+.gauge .arc-good { stroke: var(--good); }
+.gauge .arc-bad { stroke: var(--bad); }
+.gauge text {
+  fill: var(--text);
+  font-size: 1.1rem;
+  font-weight: 700;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
 /* Winning and losing trades per month. */
 .outcome-chart { height: 140px; margin-top: 9px; }
 .outcome-chart .axis { stroke: var(--muted); vector-effect: non-scaling-stroke; }

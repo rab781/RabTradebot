@@ -181,6 +181,13 @@ export function sparklinePath(
     };
 }
 
+/** Arc of a ring for a score of -1..+1: from the top, clockwise when positive, counter-clockwise when negative. */
+export function gaugeArc(score: number, radius: number): { dash: string; mirrored: boolean } {
+    const share = Math.min(1, Math.abs(score));
+    const around = 2 * Math.PI * radius;
+    return { dash: `${(share * around).toFixed(1)} ${around.toFixed(1)}`, mirrored: score < 0 };
+}
+
 /** Maps an equity curve onto an SVG viewBox. Returns the polyline points and the zero line's y. */
 export function equityPath(
     points: EquityPoint[],

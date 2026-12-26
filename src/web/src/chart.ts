@@ -1,12 +1,43 @@
 // Charts as inline SVG: the equity curve shared by the Portfolio and Backtest pages,
 // the monthly win/loss bars of a backtest, and the price line of an open position.
-import { EquityPoint, equityPath, formatMoney, formatNumber, MonthlyOutcome, sparklinePath } from './format';
+import { EquityPoint, equityPath, formatMoney, gaugeArc, formatNumber, MonthlyOutcome, sparklinePath } from './format';
 import { byId, setText } from './ui';
 
 const CHART_W = 800;
 const CHART_H = 220;
 const BARS_H = 140;
 const SVG_NS = 'http://www.w3.org/2000/svg';
+
+const GAUGE_R = 42;
+
+/** Ring for a sentiment score of -1..+1; without a score only the empty ring is drawn. */
+export function renderGauge(id: string, score: number | null): void {
+    const svg = byId(id) as unknown as SVGSVGElement;
+    svg.replaceChildren();
+    const text = score === null ? '—' : `${score > 0 ? '+' : ''}${score.toFixed(2)}`;
+    svg.setAttribute('aria-label', score === null ? 'No sentiment score' : `Sentiment score ${text}, from -1 to +1`);
+    const ring = (className: string) => {
+        const c = document.createElementNS(SVG_NS, 'circle');
+        c.setAttribute('class', className);
+        c.setAttribute('cx', '50');
+        c.setAttribute('cy', '50');
+        c.setAttribute('r', String(GAUGE_R));
+        svg.appendChild(c);
+        return c;
+    };
+    ring('track');
+    if (score) {
+        const arc = gaugeArc(score, GAUGE_R);
+        const c = ring(score > 0 ? 'arc-good' : 'arc-bad');
+        c.setAttribute('stroke-dasharray', arc.dash);
+        c.setAttribute('transform', `${arc.mirrored ? 'translate(100 0) scale(-1 1) ' : ''}rotate(-90 50 50)`);
+    }
+    const label = document.createElementNS(SVG_NS, 'text');
+    label.setAttribute('x', '50');
+    label.setAttribute('y', '50');
+    label.textContent = text;
+    svg.appendChild(label);
+}
 
 /** Static markup for one chart; `id` and `label` are literals from the page templates. */
 export function equityChartMarkup(id: string, label: string): string {

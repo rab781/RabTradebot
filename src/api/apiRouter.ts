@@ -11,6 +11,7 @@ import { binanceOrderService } from '../services/binanceOrderService';
 import { PublicCryptoService } from '../services/publicCryptoService';
 import BotStateManager from '../services/botStateManager';
 import { logger } from '../utils/logger';
+import { toMlView, toSentimentView } from '../services/analysisViews';
 import { BacktestJobQueue, parseBacktestRequest } from '../services/backtestJobs';
 
 export interface ListQuery {
@@ -538,6 +539,42 @@ export function createApiRouter(): Router {
                 return;
             }
             fail(res, error, 'GET /market/candles');
+        }
+    });
+
+    // F8-19: GET /api/analysis/sentiment?symbol=X (the news the bot collected last; fetches nothing itself)
+    router.get('/analysis/sentiment', async (req: Request, res: Response) => {
+        const symbol = String(req.query.symbol ?? 'BTCUSDT').toUpperCase();
+        if (!/^[A-Z0-9]{5,20}$/.test(symbol)) {
+            res.status(400).json({ error: 'symbol must be 5-20 letters or digits, for example BTCUSDT' });
+            return;
+        }
+        try {
+            const news = getPrisma().newsArticle;
+            const last = await news.findFirst({ where: { symbol }, orderBy: { fetchedAt: 'desc' } });
+            // Every article of one collection run carries the same fetchedAt.
+            const rows = last ? await news.findMany({ where: { symbol, fetchedAt: last.fetchedAt } }) : [];
+            res.json(toSentimentView(symbol, last?.fetchedAt ?? null, rows));
+        } catch (error) {
+            fail(res, error, 'GET /analysis/sentiment');
+        }
+    });
+
+    // F8-19: GET /api/analysis/ml (accuracy of the checked ML predictions)
+    router.get('/analysis/ml', async (_req: Request, res: Response) => {
+        try {
+            const prediction = getPrisma().prediction;
+            const [rows, pending] = await Promise.all([
+                prediction.findMany({
+                    where: { wasCorrect: { not: null } },
+                    orderBy: { predictionTime: 'desc' },
+                    select: { predictedDirection: true, actualDirection: true, wasCorrect: true, confidence: true },
+                }),
+                prediction.count({ where: { wasCorrect: null } }),
+            ]);
+            res.json(toMlView(rows, pending));
+        } catch (error) {
+            fail(res, error, 'GET /analysis/ml');
         }
     });
 

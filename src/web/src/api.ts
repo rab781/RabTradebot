@@ -211,6 +211,26 @@ export interface CandleCloseView {
     close: number;
 }
 
+export interface SentimentView {
+    symbol: string;
+    fetchedAt: string | null;
+    score: number | null; // -1..+1
+    positive: number;
+    negative: number;
+    neutral: number;
+    articles: Array<{ title: string; source: string; publishedAt: string; sentiment: 'positive' | 'negative' | 'neutral' }>;
+}
+
+export interface MlView {
+    checked: number;
+    correct: number;
+    pending: number;
+    accuracy: number | null; // fraction 0..1
+    avgConfidence: number | null; // fraction 0..1
+    recentAccuracy: number | null; // fraction 0..1
+    matrix: number[][]; // [predicted][actual]: up, down, neutral
+}
+
 export interface SignalView {
     timestamp: string;
     symbol: string;
